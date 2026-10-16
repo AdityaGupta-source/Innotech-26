@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "title": "Inspect the native Kotlin project and existing Android UI resources",
+      "status": "done"
+    },
+    {
+      "title": "Implement the Scamurai Home Screen with native XML Views",
+      "status": "done"
+    },
+    {
+      "title": "Build the APK and report installation details",
+      "status": "done"
+    }
+  ],
+  "updated_at": "2026-10-16T18:55:47.574Z",
+  "session_id": "01a145e3-54ce-70e6-8c3d-74a2f3627cb2"
+}

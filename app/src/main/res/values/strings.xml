@@ -1,0 +1,29 @@
+<resources>
+    <string name="app_name">Scamurai</string>
+    <string name="protection_label">YOUR TRAVEL PROTECTION</string>
+    <string name="hero_title">Travel Smart. Pay Fair.</string>
+    <string name="hero_description">Your personal shield against unfair charges, overpriced products, and tourist scams across India.</string>
+    <string name="active_protection">ACTIVE PROTECTION</string>
+    <string name="check_charge_title">Ready to check a charge?</string>
+    <string name="check_charge_description">Scan a bill, product MRP, or auto fare to check for suspicious overcharging.</string>
+    <string name="scan_for_scams">SCAN FOR SCAMS</string>
+    <string name="what_we_protect">WHAT WE PROTECT YOU FROM</string>
+    <string name="bill_check">Bill Check</string>
+    <string name="bill_check_description">Spot suspicious restaurant charges.</string>
+    <string name="bill_check_label">RESTAURANTS</string>
+    <string name="mrp_check">MRP Check</string>
+    <string name="mrp_check_description">Check whether a product is being sold above its printed MRP.</string>
+    <string name="mrp_check_label">PACKAGED GOODS</string>
+    <string name="auto_fare_check">Auto Fare Check</string>
+    <string name="auto_fare_check_description">Identify potentially excessive auto-rickshaw fares.</string>
+    <string name="auto_fare_check_label">LOCAL TRAVEL</string>
+    <string name="how_it_works_title">Simple. Smart. On Your Side.</string>
+    <string name="step_scan_title">Scan</string>
+    <string name="step_scan_description">Capture the bill, product label, or fare information.</string>
+    <string name="step_check_title">Check</string>
+    <string name="step_check_description">Compare the details against relevant consumer rules and available price references.</string>
+    <string name="step_respond_title">Respond</string>
+    <string name="step_respond_description">Understand your options and get help communicating confidently.</string>
+    <string name="footer_title">Know your rights. Keep your money.</string>
+    <string name="footer_description">Built for safer, fairer travel in India.</string>
+</resources>

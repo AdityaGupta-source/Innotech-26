@@ -1,0 +1,10 @@
+<resources>
+    <color name="midnight_navy">#101828</color>
+    <color name="card_navy">#1D2939</color>
+    <color name="electric_green">#B6F36B</color>
+    <color name="text_white">#FFFFFF</color>
+    <color name="muted_gray">#98A2B3</color>
+    <color name="border_gray">#344054</color>
+    <color name="dark_label">#253247</color>
+    <color name="dark_icon">#101828</color>
+</resources>
