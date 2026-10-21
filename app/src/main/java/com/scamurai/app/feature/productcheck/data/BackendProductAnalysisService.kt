@@ -63,7 +63,7 @@ class BackendProductAnalysisService : ProductAnalysisService {
             }.recoverCatching { error ->
                 if (error is AnalysisException) throw error
                 throw AnalysisException(
-                    "Could not reach the authenticity verification service. Check connection and try again.",
+                    "Service error: ${error.message ?: error.javaClass.simpleName}",
                     error
                 )
             }
@@ -95,7 +95,7 @@ class BackendProductAnalysisService : ProductAnalysisService {
             }.recoverCatching { error ->
                 if (error is AnalysisException) throw error
                 throw AnalysisException(
-                    "Could not send message to verification service. Check connection and try again.",
+                    "Message error: ${error.message ?: error.javaClass.simpleName}",
                     error
                 )
             }
