@@ -112,6 +112,7 @@ class BackendProductAnalysisService : ProductAnalysisService {
             return listOf(configured.removeSuffix("/analyze").removeSuffix("/"))
         }
         return listOf(
+            "http://127.0.0.1:8000/api/v1",
             "http://localhost:8000/api/v1",
             "http://10.0.2.2:8000/api/v1"
         )
@@ -126,13 +127,13 @@ class BackendProductAnalysisService : ProductAnalysisService {
                 lastException = e
             }
         }
-        throw lastException ?: AnalysisException("Could not connect to backend server on localhost or 10.0.2.2")
+        throw lastException ?: AnalysisException("Could not connect to backend server on 127.0.0.1:8000")
     }
 
     private fun postJson(endpoint: String, jsonBody: String): String {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 20_000
+            connectTimeout = 5_000
             readTimeout = 60_000
             doOutput = true
             doInput = true
