@@ -41,6 +41,148 @@ class BackendProductAnalysisService : ProductAnalysisService {
         }
     }
 
+    override fun startChat(
+        productImageBase64: String?,
+        productImageMime: String?,
+        productName: String,
+        sellerClaims: String,
+        callback: (Result<ChatResponseData>) -> Unit
+    ) {
+        Thread {
+            val result = runCatching {
+                val url = "${getChatBaseUrl()}/authenticity/chat/start"
+                val body = JSONObject().apply {
+                    put("product_name", productName)
+                    put("seller_claims", sellerClaims)
+                    if (productImageBase64 != null) {
+                        put("product_image_base64", productImageBase64)
+                        put("product_image_mime", productImageMime ?: "image/jpeg")
+                    }
+                }
+                val rawResponse = postJson(url, body.toString())
+                parseChatResponse(rawResponse)
+            }.recoverCatching { error ->
+                if (error is AnalysisException) throw error
+                throw AnalysisException(
+                    "Could not reach the authenticity verification service. Check connection and try again.",
+                    error
+                )
+            }
+            mainHandler.post { callback(result) }
+        }.apply {
+            setName("scamurai-chat-start")
+            start()
+        }
+    }
+
+    override fun sendChatMessage(
+        sessionId: String,
+        message: String,
+        evidenceImageBase64: String?,
+        evidenceImageMime: String?,
+        callback: (Result<ChatResponseData>) -> Unit
+    ) {
+        Thread {
+            val result = runCatching {
+                val url = "${getChatBaseUrl()}/authenticity/chat/$sessionId/message"
+                val body = JSONObject().apply {
+                    put("message", message)
+                    if (evidenceImageBase64 != null) {
+                        put("evidence_image_base64", evidenceImageBase64)
+                        put("evidence_image_mime", evidenceImageMime ?: "image/jpeg")
+                    }
+                }
+                val rawResponse = postJson(url, body.toString())
+                parseChatResponse(rawResponse)
+            }.recoverCatching { error ->
+                if (error is AnalysisException) throw error
+                throw AnalysisException(
+                    "Could not send message to verification service. Check connection and try again.",
+                    error
+                )
+            }
+            mainHandler.post { callback(result) }
+        }.apply {
+            setName("scamurai-chat-message")
+            start()
+        }
+    }
+
+    private fun getChatBaseUrl(): String {
+        val configured = BuildConfig.AI_BACKEND_URL.trim()
+        if (configured.isBlank()) {
+            return "http://10.0.2.2:8000/api/v1"
+        }
+        return configured.removeSuffix("/analyze").removeSuffix("/")
+    }
+
+    private fun postJson(endpoint: String, jsonBody: String): String {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 60_000
+            doOutput = true
+            doInput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val responseBody = readResponse(connection, code)
+            if (code !in 200..299) {
+                throw AnalysisException("Verification service returned HTTP $code: $responseBody")
+            }
+            return responseBody
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun parseChatResponse(responseBody: String): ChatResponseData {
+        val json = JSONObject(responseBody)
+        val sessionId = json.optString("session_id")
+        val replyText = json.optString("reply_text")
+        val stageObj = json.optJSONObject("stage") ?: JSONObject()
+
+        val questionsList = mutableListOf<SellerInterrogationQuestion>()
+        val questionsArr = stageObj.optJSONArray("suggested_seller_questions")
+        if (questionsArr != null) {
+            for (i in 0 until questionsArr.length()) {
+                val q = questionsArr.optJSONObject(i) ?: continue
+                questionsList.add(
+                    SellerInterrogationQuestion(
+                        question = q.optString("question"),
+                        expectedGenuineAnswer = q.optString("expected_genuine_answer"),
+                        redFlag = q.optString("red_flag")
+                    )
+                )
+            }
+        }
+
+        val redFlagsList = mutableListOf<String>()
+        val redFlagsArr = stageObj.optJSONArray("red_flags_detected")
+        if (redFlagsArr != null) {
+            for (i in 0 until redFlagsArr.length()) {
+                redFlagsList.add(redFlagsArr.optString(i))
+            }
+        }
+
+        val stage = VerificationStageData(
+            stageName = stageObj.optString("stage_name", "VENDOR_INTERROGATION"),
+            overallStatus = stageObj.optString("overall_status", "INVESTIGATING"),
+            governingBody = stageObj.optString("governing_body", "Official Regulatory Authority"),
+            requiredCertificateOrMark = stageObj.optString("required_certificate_or_mark", "Standard Verification Mark"),
+            isMandatory = stageObj.optBoolean("is_mandatory", false),
+            officialVerificationUrl = stageObj.optString("official_verification_url"),
+            suggestedSellerQuestions = questionsList,
+            requestedEvidencePrompt = stageObj.optString("requested_evidence_prompt").takeIf { it.isNotBlank() },
+            redFlagsDetected = redFlagsList
+        )
+
+        return ChatResponseData(sessionId, replyText, stage)
+    }
+
     private fun performRequest(request: ProductAnalysisRequest): ProductAssessment {
         val endpoint = BuildConfig.AI_BACKEND_URL.trim()
         if (endpoint.isEmpty()) {
