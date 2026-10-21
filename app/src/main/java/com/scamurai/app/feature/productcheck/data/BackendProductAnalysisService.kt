@@ -50,7 +50,6 @@ class BackendProductAnalysisService : ProductAnalysisService {
     ) {
         Thread {
             val result = runCatching {
-                val url = "${getChatBaseUrl()}/authenticity/chat/start"
                 val body = JSONObject().apply {
                     put("product_name", productName)
                     put("seller_claims", sellerClaims)
@@ -59,7 +58,7 @@ class BackendProductAnalysisService : ProductAnalysisService {
                         put("product_image_mime", productImageMime ?: "image/jpeg")
                     }
                 }
-                val rawResponse = postJson(url, body.toString())
+                val rawResponse = postJsonWithFallback("/authenticity/chat/start", body.toString())
                 parseChatResponse(rawResponse)
             }.recoverCatching { error ->
                 if (error is AnalysisException) throw error
@@ -84,7 +83,6 @@ class BackendProductAnalysisService : ProductAnalysisService {
     ) {
         Thread {
             val result = runCatching {
-                val url = "${getChatBaseUrl()}/authenticity/chat/$sessionId/message"
                 val body = JSONObject().apply {
                     put("message", message)
                     if (evidenceImageBase64 != null) {
@@ -92,7 +90,7 @@ class BackendProductAnalysisService : ProductAnalysisService {
                         put("evidence_image_mime", evidenceImageMime ?: "image/jpeg")
                     }
                 }
-                val rawResponse = postJson(url, body.toString())
+                val rawResponse = postJsonWithFallback("/authenticity/chat/$sessionId/message", body.toString())
                 parseChatResponse(rawResponse)
             }.recoverCatching { error ->
                 if (error is AnalysisException) throw error
@@ -108,12 +106,27 @@ class BackendProductAnalysisService : ProductAnalysisService {
         }
     }
 
-    private fun getChatBaseUrl(): String {
+    private fun getChatBaseUrls(): List<String> {
         val configured = BuildConfig.AI_BACKEND_URL.trim()
-        if (configured.isBlank()) {
-            return "http://10.0.2.2:8000/api/v1"
+        if (configured.isNotBlank()) {
+            return listOf(configured.removeSuffix("/analyze").removeSuffix("/"))
         }
-        return configured.removeSuffix("/analyze").removeSuffix("/")
+        return listOf(
+            "http://localhost:8000/api/v1",
+            "http://10.0.2.2:8000/api/v1"
+        )
+    }
+
+    private fun postJsonWithFallback(path: String, jsonBody: String): String {
+        var lastException: Exception? = null
+        for (baseUrl in getChatBaseUrls()) {
+            try {
+                return postJson("$baseUrl$path", jsonBody)
+            } catch (e: Exception) {
+                lastException = e
+            }
+        }
+        throw lastException ?: AnalysisException("Could not connect to backend server on localhost or 10.0.2.2")
     }
 
     private fun postJson(endpoint: String, jsonBody: String): String {
