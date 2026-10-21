@@ -7,4 +7,11 @@
     <color name="border_gray">#344054</color>
     <color name="dark_label">#253247</color>
     <color name="dark_icon">#101828</color>
+    <color name="navy_navigation">#0B1220</color>
+    <color name="surface_elevated">#172337</color>
+    <color name="input_navy">#152236</color>
+    <color name="accent_blue">#7CC4FF</color>
+    <color name="warning_amber">#F6C76A</color>
+    <color name="danger_coral">#FF8A8A</color>
+    <color name="info_lavender">#C4B5FD</color>
 </resources>
