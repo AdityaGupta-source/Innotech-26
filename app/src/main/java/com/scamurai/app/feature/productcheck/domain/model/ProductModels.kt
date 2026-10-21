@@ -1,4 +1,4 @@
-package com.scamurai.app
+package com.scamurai.app.feature.productcheck.domain.model
 
 enum class AssessmentStatus(val displayName: String) {
     VERIFIED("VERIFIED"),

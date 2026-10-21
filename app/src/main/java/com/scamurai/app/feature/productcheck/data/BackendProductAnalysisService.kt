@@ -1,21 +1,17 @@
-package com.scamurai.app
+package com.scamurai.app.feature.productcheck.data
 
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import com.scamurai.app.BuildConfig
+import com.scamurai.app.feature.productcheck.domain.ProductAnalysisService
+import com.scamurai.app.feature.productcheck.domain.model.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
-
-interface ProductAnalysisService {
-    fun analyze(
-        request: ProductAnalysisRequest,
-        callback: (Result<ProductAssessment>) -> Unit
-    )
-}
 
 /**
  * Calls only a configured secure backend. The backend, not this Android app, owns the Gemini key

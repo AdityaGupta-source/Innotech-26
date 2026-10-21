@@ -13,6 +13,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.scamurai.app.feature.productcheck.data.BackendProductAnalysisService
+import com.scamurai.app.feature.productcheck.ui.ProductCheckerView
 
 class MainActivity : Activity() {
     private lateinit var screenContainer: FrameLayout

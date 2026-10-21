@@ -1,4 +1,4 @@
-package com.scamurai.app
+package com.scamurai.app.feature.productcheck.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -31,6 +31,9 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import com.scamurai.app.R
+import com.scamurai.app.feature.productcheck.domain.ProductAnalysisService
+import com.scamurai.app.feature.productcheck.domain.model.*
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlin.math.max

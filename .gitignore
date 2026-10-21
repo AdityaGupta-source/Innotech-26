@@ -7,9 +7,37 @@ build/
 .idea/
 *.iml
 
+# Kotlin local compiler state
+.kotlin/
+
 # Local Android SDK configuration
 local.properties
 
 # Native build outputs
 .externalNativeBuild/
 .cxx/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Coverage and local tooling
+.coverage
+htmlcov/
+.vscode/
+.DS_Store
+Thumbs.db
+
+
+Scamurai_Project_Memory.md
