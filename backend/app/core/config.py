@@ -1,7 +1,8 @@
 """Application settings loaded from environment variables and .env files."""
+
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +35,7 @@ class Settings(BaseSettings):
 
     # ── AI ────────────────────────────────────────────────────────────────────
     gemini_api_key: str = Field("", alias="GEMINI_API_KEY")
+    gemini_model: str = Field("gemini-2.0-flash", alias="GEMINI_MODEL")
 
     model_config = SettingsConfigDict(
         env_file=(".env", ".env.local"),
@@ -42,11 +44,18 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if self.environment.lower() == "production" and self.jwt_secret in {
+            "change_me_in_production",
+            "replace-with-a-random-secret",
+        }:
+            raise ValueError("JWT_SECRET must be changed before running in production.")
+        return self
+
     @property
     def cors_origins(self) -> list[str]:
-        return [
-            origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()
-        ]
+        return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
 
     @property
     def async_database_url(self) -> str:
@@ -55,7 +64,7 @@ class Settings(BaseSettings):
         asyncpg does not accept sslmode or channel_binding as query params,
         so we strip them here. SSL is enabled separately via connect_args.
         """
-        from urllib.parse import urlencode, urlparse, parse_qs
+        from urllib.parse import parse_qs, urlencode, urlparse
 
         url = self.database_url
         if not url:
@@ -72,7 +81,6 @@ class Settings(BaseSettings):
         flat_params = {k: v[0] if len(v) == 1 else v for k, v in params.items()}
         clean_query = urlencode(flat_params, doseq=True)
         return parsed._replace(query=clean_query).geturl()
-
 
 
 @lru_cache

@@ -6,8 +6,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md alembic.ini ./
 COPY app ./app
+COPY migrations ./migrations
 RUN python -m pip install --upgrade pip && python -m pip install .
 
 EXPOSE 8000

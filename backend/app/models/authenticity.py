@@ -1,4 +1,5 @@
 """SQLAlchemy models for the AI Product Authenticity Checker feature."""
+
 import uuid
 from datetime import datetime
 
@@ -16,7 +17,10 @@ class AuthenticitySession(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     product_name: Mapped[str] = mapped_column(String(255), nullable=False)
     product_category: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -64,13 +68,16 @@ class AuthenticityResult(Base):
     # verified / suspicious / unverified / verification_unavailable
     overall_status: Mapped[str] = mapped_column(
         Enum(
-            "verified", "suspicious", "unverified", "verification_unavailable",
+            "verified",
+            "suspicious",
+            "unverified",
+            "verification_unavailable",
             name="authenticity_status_enum",
         ),
         nullable=False,
     )
     ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
-    verified_items: Mapped[str | None] = mapped_column(Text, nullable=True)   # JSON string
+    verified_items: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON string
     uncertain_items: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON string
     next_steps: Mapped[str | None] = mapped_column(Text, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(

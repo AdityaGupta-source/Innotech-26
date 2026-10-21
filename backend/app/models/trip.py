@@ -1,6 +1,8 @@
 """SQLAlchemy models for the AI Trip Planner feature."""
+
 import uuid
-from datetime import date, datetime
+from datetime import date as date_type
+from datetime import datetime
 
 from sqlalchemy import Date, DateTime, Enum, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
@@ -16,12 +18,15 @@ class Trip(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     trip_name: Mapped[str] = mapped_column(String(255), nullable=False)
     destination_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
-    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    start_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     total_budget: Mapped[float | None] = mapped_column(Float, nullable=True)
     currency: Mapped[str] = mapped_column(String(10), default="INR", nullable=False)
     num_travellers: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -48,7 +53,7 @@ class TripPreferences(Base):
         index=True,
     )
     accommodation_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    interests: Mapped[str | None] = mapped_column(Text, nullable=True)       # comma-separated
+    interests: Mapped[str | None] = mapped_column(Text, nullable=True)  # comma-separated
     food_preferences: Mapped[str | None] = mapped_column(Text, nullable=True)
     transport_preferences: Mapped[str | None] = mapped_column(Text, nullable=True)
     other_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -61,7 +66,10 @@ class TripRecommendation(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     trip_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("trips.trip_id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("trips.trip_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     # hotel / restaurant / attraction / transport
     category: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -81,10 +89,13 @@ class TripItineraryDay(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     trip_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("trips.trip_id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("trips.trip_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     day_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    date: Mapped[date_type | None] = mapped_column(Date, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
@@ -118,7 +129,10 @@ class TripBudgetBreakdown(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     trip_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("trips.trip_id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("trips.trip_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     # accommodation / food / transport / activities / emergency_reserve
     category: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -133,7 +147,10 @@ class TripDocument(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     trip_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("trips.trip_id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True),
+        ForeignKey("trips.trip_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     # booking / ticket / visa / other
     document_type: Mapped[str] = mapped_column(String(50), nullable=False)

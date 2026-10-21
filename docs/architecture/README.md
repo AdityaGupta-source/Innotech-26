@@ -10,12 +10,12 @@ Android app  ──HTTPS──>  Backend API  ──>  AI providers / trusted so
 
 ## Boundaries
 
-- **Android (`app/`)** owns presentation, local media selection, user input, and rendering an assessment.
+- **Android (`app/`)** owns presentation, local media selection, user input, offline guidance-pack state, the emergency dialer handoff, and rendering assessments.
 - **Backend (`backend/`)** owns authentication, validation, provider credentials, trusted-source checks, rate limiting, persistence, and the stable API contract.
 - **Infrastructure (`infra/`)** owns deployment-specific concerns rather than application logic.
 - **Docs (`docs/`)** records contracts and decisions so future contributors do not have to infer them from implementation details.
 
-The initial backend is deliberately small: a health endpoint and configuration foundation are implemented; the remaining directories are reserved for the product-analysis domain, database, provider integrations, and asynchronous work.
+The backend now provides health, JWT account authentication, an Android-compatible product-analysis endpoint, and persisted authenticity sessions backed by PostgreSQL. The AI provider remains behind the backend boundary, and model-only observations are not exposed as independently verified facts. The Android app also has an Offline Shield foundation with local guidance packs, 112 dialer handoff, and a demo-only incident report workflow. Full offline maps, trip planning, trusted-source lookups, and background workers remain separate follow-on domains.
 
 ## Inspiration
 

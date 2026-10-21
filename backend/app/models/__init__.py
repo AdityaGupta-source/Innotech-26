@@ -1,6 +1,7 @@
 """
 Models package — import all models here so Alembic autogenerate can discover them.
 """
+
 from app.db.session import Base  # noqa: F401
 from app.models.authenticity import (  # noqa: F401
     AuthenticityEvidence,

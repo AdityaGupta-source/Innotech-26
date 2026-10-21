@@ -13,6 +13,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.scamurai.app.feature.offline.ui.OfflineShieldView
 import com.scamurai.app.feature.productcheck.data.BackendProductAnalysisService
 import com.scamurai.app.feature.productcheck.ui.ProductCheckerView
 
@@ -21,6 +22,7 @@ class MainActivity : Activity() {
     private lateinit var bottomNavigation: LinearLayout
     private val navigationItems = mutableListOf<LinearLayout>()
     private var productChecker: ProductCheckerView? = null
+    private var offlineShield: OfflineShieldView? = null
     private var selectedDestination = DESTINATION_HOME
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,7 +108,12 @@ class MainActivity : Activity() {
                 }
                 screenContainer.addView(productChecker, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
-            DESTINATION_OFFLINE -> screenContainer.addView(createPlaceholder(R.string.offline_placeholder_title))
+            DESTINATION_OFFLINE -> {
+                if (offlineShield == null) {
+                    offlineShield = OfflineShieldView(this)
+                }
+                screenContainer.addView(offlineShield, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
             DESTINATION_PROFILE -> screenContainer.addView(createPlaceholder(R.string.profile_placeholder_title))
         }
     }

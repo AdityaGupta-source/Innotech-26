@@ -1,6 +1,6 @@
 # Scamurai
 
-Scamurai is a hackathon project for helping people assess product authenticity. The repository is organized as a small monorepo so the Android client, AI-backed API, documentation, and delivery tooling can grow independently without becoming tangled.
+Scamurai is a hackathon project for safer travel and consumer protection. The current demo includes an AI-assisted product authenticity checker, an offline safety hub, and a clearly labelled local incident-report preparation flow. The repository is organized as a small monorepo so the Android client, AI-backed API, documentation, and delivery tooling can grow independently without becoming tangled.
 
 ## Repository map
 
@@ -16,7 +16,7 @@ Scamurai is a hackathon project for helping people assess product authenticity. 
 └── CONTRIBUTING.md       # Team workflow and quality checks
 ```
 
-The Android application keeps its current application ID (`com.scamurai.app`) while feature code is being organized under `app/src/main/java/com/scamurai/app/feature`. The backend owns provider credentials and trusted-source integrations; secrets must never be placed in the Android app.
+The Android application keeps its current application ID (`com.scamurai.app`) while feature code is organized under `app/src/main/java/com/scamurai/app/feature`. The backend owns provider credentials and trusted-source integrations; secrets must never be placed in the Android app. Offline Shield intentionally stores lightweight guidance and demo metadata only; it does not claim to provide live maps or current verification while offline.
 
 ## Quick start
 
@@ -42,7 +42,7 @@ cp .env.example .env       # PowerShell: Copy-Item .env.example .env
 uvicorn app.main:app --reload
 ```
 
-The initial API exposes `GET /api/v1/health`. The product-analysis route and provider integrations belong in the backend service layers as they are implemented.
+The backend exposes `GET /api/v1/health` plus the Android-compatible `POST /api/v1/analyze` product-analysis contract. Authenticated users can create persisted authenticity sessions under `/api/v1/authenticity`; account endpoints live under `/api/v1/auth`. Set `GEMINI_API_KEY` before calling analysis. Set `DATABASE_URL` and run `alembic upgrade head` before using account or persisted-session endpoints.
 
 ## Quality checks
 
