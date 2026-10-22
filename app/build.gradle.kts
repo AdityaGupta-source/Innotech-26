@@ -35,3 +35,10 @@ android {
         jvmTarget = "17"
     }
 }
+
+dependencies {
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    testImplementation("junit:junit:4.13.2")
+}

@@ -147,6 +147,15 @@ class MainActivity : Activity() {
         productChecker?.handleActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        offlineShield?.handleRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(KEY_DESTINATION, selectedDestination)
         super.onSaveInstanceState(outState)
