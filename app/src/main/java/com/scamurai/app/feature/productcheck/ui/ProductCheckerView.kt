@@ -7,16 +7,19 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -80,8 +83,11 @@ class ProductCheckerView(
     private lateinit var chatMessageInput: EditText
     private lateinit var chatSendBtn: FrameLayout
     private lateinit var chatLoadingBar: ProgressBar
+    private lateinit var chatLoadingText: TextView
 
     private var chatPendingBitmap: Bitmap? = null
+    private var chatRequestInFlight = false
+    private var loadingStatusRunnable: Runnable? = null
     private var chatPendingBase64: String? = null
 
     init {
@@ -483,13 +489,22 @@ class ProductCheckerView(
         chatPreviewBar.addView(removeAttachBtn)
         root.addView(chatPreviewBar)
 
-        // Chat Loading Bar
+        // Chat Loading Bar and a small status message so a slow AI response does not
+        // look like a frozen screen.
         chatLoadingBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(4))
         }
         root.addView(chatLoadingBar)
+        chatLoadingText = TextView(context).apply {
+            text = "Checking your message…"
+            textSize = 12f
+            setTextColor(color(R.color.muted_gray))
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            visibility = View.GONE
+        }
+        root.addView(chatLoadingText)
 
         // Bottom Input Row
         val inputRow = LinearLayout(context).apply {
@@ -526,16 +541,43 @@ class ProductCheckerView(
         inputRow.addView(galleryBtn)
 
         chatMessageInput = EditText(context).apply {
-            hint = "Ask follow-up or reply to seller..."
+            hint = "Ask a follow-up question..."
             setHintTextColor(color(R.color.muted_gray))
             setTextColor(color(R.color.text_white))
             textSize = 14f
-            background = getDrawable(R.drawable.bg_input)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            gravity = Gravity.TOP
+            minLines = 1
             maxLines = 4
+            setHorizontallyScrolling(false)
+            background = getDrawable(R.drawable.bg_input)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(8)
                 marginEnd = dp(8)
+            }
+            setOnEditorActionListener { _, actionId, event ->
+                val sendFromKeyboard = actionId == EditorInfo.IME_ACTION_SEND ||
+                    (event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                        event.isShiftPressed.not())
+                if (sendFromKeyboard && !chatRequestInFlight) {
+                    handleSendChatMessage()
+                    true
+                } else {
+                    false
+                }
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    // Ask Android to keep the complete input field above the IME.
+                    post {
+                        requestRectangleOnScreen(Rect(0, 0, width, height), true)
+                        scrollChatToBottom()
+                    }
+                }
             }
         }
         inputRow.addView(chatMessageInput)
@@ -569,6 +611,7 @@ class ProductCheckerView(
         launchpadLoadingBar.visibility = View.GONE
         launchpadErrorText.visibility = View.GONE
         launchpadStartBtn.isEnabled = true
+        setChatLoading(false)
     }
 
     private fun showChatScreen(productTitle: String) {
@@ -811,8 +854,7 @@ class ProductCheckerView(
         clearChatAttachment()
         scrollChatToBottom()
 
-        chatLoadingBar.visibility = View.VISIBLE
-        chatSendBtn.isEnabled = false
+        setChatLoading(true)
 
         analysisService.sendChatMessage(
             sessionId = sessionId,
@@ -820,8 +862,7 @@ class ProductCheckerView(
             evidenceImageBase64 = imageBase64,
             evidenceImageMime = "image/jpeg",
             callback = { result ->
-                chatLoadingBar.visibility = View.GONE
-                chatSendBtn.isEnabled = true
+                setChatLoading(false)
 
                 result.onSuccess { data ->
                     val aiItem = ChatMessageItem(
@@ -933,6 +974,26 @@ class ProductCheckerView(
 
         bubbleContainer.addView(bubbleCard)
         chatMessagesList.addView(bubbleContainer)
+    }
+
+    private fun setChatLoading(isLoading: Boolean) {
+        chatRequestInFlight = isLoading
+        chatLoadingBar.visibility = if (isLoading) View.VISIBLE else View.GONE
+        chatLoadingText.visibility = if (isLoading) View.VISIBLE else View.GONE
+        chatSendBtn.isEnabled = !isLoading
+        chatSendBtn.alpha = if (isLoading) 0.55f else 1f
+        chatMessageInput.isEnabled = !isLoading
+
+        loadingStatusRunnable?.let(mainHandler::removeCallbacks)
+        loadingStatusRunnable = null
+        if (isLoading) {
+            chatLoadingText.text = "Checking your message…"
+            loadingStatusRunnable = Runnable {
+                if (chatRequestInFlight) {
+                    chatLoadingText.text = "Still checking… this can take a little longer."
+                }
+            }.also { mainHandler.postDelayed(it, 12_000) }
+        }
     }
 
     private fun showChatError(message: String) {

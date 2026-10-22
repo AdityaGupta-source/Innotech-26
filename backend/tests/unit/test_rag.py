@@ -7,6 +7,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.main import app
+from app.rag.engine import _fallback_followup_reply
 from app.rag.knowledge_base import retrieve_standards_for_product
 
 
@@ -38,6 +39,35 @@ def test_rag_retrieval_handicrafts_non_mandatory():
     std = retrieve_standards_for_product("Wooden Walnut Box", category="handicrafts", seller_claim="Handmade")
     assert std.domain_id == "handicrafts_general"
     assert std.is_certificate_mandatory is False  # Prevents fake certificate scam!
+
+
+def test_followup_fallback_answers_proof_question_for_product():
+    standard = retrieve_standards_for_product("Gold bangle", seller_claim="22K gold")
+
+    reply, red_flags = _fallback_followup_reply(
+        standard=standard,
+        user_message="What official proof should I ask for?",
+        evidence_image_attached=False,
+    )
+
+    assert "BIS Hallmark" in reply
+    assert "HUID" in reply
+    assert "BIS CARE" in reply
+    assert red_flags == []
+
+
+def test_followup_fallback_reads_seller_warning():
+    standard = retrieve_standards_for_product("Gold bangle", seller_claim="22K gold")
+
+    reply, red_flags = _fallback_followup_reply(
+        standard=standard,
+        user_message="The seller says HUID is not needed for this small piece.",
+        evidence_image_attached=False,
+    )
+
+    assert "warning signs" in reply
+    assert red_flags
+    assert "HUID" in red_flags[0]
 
 
 @pytest.mark.asyncio

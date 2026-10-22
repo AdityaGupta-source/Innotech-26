@@ -10,8 +10,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
 import java.net.URL
+import java.net.UnknownHostException
 
 /**
  * Calls only a configured secure backend. The backend, not this Android app, owns the Gemini key
@@ -123,18 +126,47 @@ class BackendProductAnalysisService : ProductAnalysisService {
         for (baseUrl in getChatBaseUrls()) {
             try {
                 return postJson("$baseUrl$path", jsonBody)
+            } catch (e: AnalysisException) {
+                // A valid HTTP response (including a server error) must not be replayed
+                // against another host. Replaying a POST can duplicate a chat message.
+                throw e
             } catch (e: Exception) {
                 lastException = e
+                // Only try the next development address when this endpoint was not
+                // reachable. A read timeout means the server is processing the request;
+                // retrying it would make the user wait for multiple full timeouts.
+                if (!isEndpointUnavailable(e)) break
             }
         }
-        throw lastException ?: AnalysisException("Could not connect to backend server on 127.0.0.1:8000")
+
+        if (lastException != null && !isEndpointUnavailable(lastException!!)) {
+            throw AnalysisException(
+                "The backend took too long to respond. Please try again in a moment.",
+                lastException
+            )
+        }
+        throw AnalysisException(
+            "Could not connect to the verification backend. Check that it is running and try again.",
+            lastException
+        )
+    }
+
+    private fun isEndpointUnavailable(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is ConnectException || current is NoRouteToHostException || current is UnknownHostException) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
     }
 
     private fun postJson(endpoint: String, jsonBody: String): String {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 5_000
-            readTimeout = 60_000
+            readTimeout = 50_000
             doOutput = true
             doInput = true
             setRequestProperty("Accept", "application/json")

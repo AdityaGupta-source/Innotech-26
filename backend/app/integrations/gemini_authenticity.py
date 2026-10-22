@@ -60,6 +60,9 @@ Generate 4-6 specific, practical questions a buyer should ask the seller to veri
 of this product. For each question explain the expected honest answer, warning signs that suggest
 misrepresentation, and any further verification steps if needed.
 
+Use simple, friendly, everyday English. Keep sentences short and avoid legal or technical jargon
+unless you explain it in plain words.
+
 Respond ONLY with a valid JSON array. No prose, no markdown fences. Example format:
 [
   {{
@@ -100,7 +103,8 @@ Seller's claims: {seller_claim}
 Evidence provided by the seller (text extracted from uploaded documents/images):
 {evidence_text}
 
-Analyse the evidence carefully. Apply these rules strictly:
+Analyse the evidence carefully. Use simple, friendly, everyday English with short sentences. Avoid
+legal or technical jargon unless you explain it in plain words. Apply these rules strictly:
 - Do NOT invent certificate records or verification results that are not in the evidence.
 - A photograph alone cannot reliably prove authenticity.
 - A missing certificate does NOT automatically mean the product is fake.
