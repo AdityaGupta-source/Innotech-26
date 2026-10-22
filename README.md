@@ -22,13 +22,13 @@ The Android application keeps its current application ID (`com.scamurai.app`) wh
 
 ### Android client
 
-Open the repository root in Android Studio, configure the local Android SDK, and run the `app` configuration. For a backend-enabled build, pass the API endpoint without committing it:
+Open the repository root in Android Studio, configure the local Android SDK and run the `app` configuration. For a backend-enabled build, pass the API endpoint without committing it:
 
 ```text
 ./gradlew :app:assembleDebug -PAI_BACKEND_URL=https://your-backend.example/api/v1/analyze
 ```
 
-On Windows use `gradlew.bat`. `local.properties`, build output, and local environment files are ignored by Git.
+On Windows use `gradlew.bat`. `local.properties`, build output and local environment files are ignored by Git.
 
 ### Backend foundation
 
@@ -52,4 +52,4 @@ The backend exposes `GET /api/v1/health` plus the Android-compatible `POST /api/
 cd backend && pytest
 ```
 
-Before opening a pull request, keep credentials out of commits, update the relevant documentation, and verify that the Android client still starts when no backend URL is configured.
+Before opening a pull request, keep credentials out of commits, update the relevant documentation and verify that the Android client still starts when no backend URL is configured.
