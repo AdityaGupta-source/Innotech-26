@@ -63,7 +63,7 @@ async def analyze_product(body: AndroidAnalysisRequest) -> AndroidAnalysisRespon
     except Exception as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authenticity analysis is temporarily unavailable. Try again later.",
+            detail=f"Authenticity analysis is temporarily unavailable: {error}",
         ) from error
 
     overall_status = analysis["overall_status"]

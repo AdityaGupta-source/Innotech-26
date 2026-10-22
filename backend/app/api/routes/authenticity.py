@@ -51,10 +51,11 @@ def _result_response(result: AuthenticityResult | None) -> ResultResponse | None
     )
 
 
-def _analysis_unavailable() -> HTTPException:
+def _analysis_unavailable(error: Exception | None = None) -> HTTPException:
+    msg = f": {error}" if error else ""
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Authenticity analysis is temporarily unavailable. Try again later.",
+        detail=f"Authenticity analysis is temporarily unavailable. Try again later.{msg}",
     )
 
 
@@ -181,7 +182,7 @@ async def analyze_session(
             next_steps=data.get("next_steps"),
         )
     except Exception as error:
-        raise _analysis_unavailable() from error
+        raise _analysis_unavailable(error) from error
 
     response = _result_response(result)
     assert response is not None

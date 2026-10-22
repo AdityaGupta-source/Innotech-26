@@ -12,6 +12,7 @@ from typing import Any, List, Optional
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.integrations.gemini_authenticity import generate_content_with_fallback
 from app.rag.knowledge_base import RegulatoryStandard, retrieve_standards_for_product
 
 
@@ -47,7 +48,7 @@ def _get_gemini_model():
     except ImportError as exc:
         raise RuntimeError("google.generativeai dependency is not installed.") from exc
 
-    genai.configure(api_key=settings.gemini_api_key)
+    genai.configure(api_key=settings.gemini_api_key, transport="rest")
     return genai.GenerativeModel(settings.gemini_model)
 
 
@@ -288,11 +289,7 @@ Respond in JSON format with two keys:
             pass
 
     try:
-        model = _get_gemini_model()
-        response = await asyncio.wait_for(
-            model.generate_content_async(parts),
-            timeout=40,
-        )
+        response = await generate_content_with_fallback(parts, timeout=40.0)
         parsed = _extract_json_block(response.text)
 
         reply = parsed.get("reply_text")
@@ -435,11 +432,7 @@ Respond in JSON format with:
             pass
 
     try:
-        model = _get_gemini_model()
-        response = await asyncio.wait_for(
-            model.generate_content_async(parts),
-            timeout=40,
-        )
+        response = await generate_content_with_fallback(parts, timeout=40.0)
         parsed = _extract_json_block(response.text)
 
         reply = parsed.get("reply_text") or response.text
