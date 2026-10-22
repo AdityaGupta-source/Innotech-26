@@ -17,6 +17,7 @@ import android.util.Log
 import android.view.ViewGroup
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.modules.SqlTileWriter
+import org.osmdroid.tileprovider.tilesource.ITileSource
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
@@ -27,6 +28,9 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
@@ -34,7 +38,11 @@ import kotlin.math.tan
 
 class OfflineMapManager(private val context: Context) {
     private companion object {
-        const val MAX_CONSECUTIVE_TILE_FAILURES = 3
+        // Keep a small amount of parallelism so downloads finish faster without
+        // hammering the public OSM tile endpoint.
+        const val MAX_CONCURRENT_TILE_DOWNLOADS = 2
+        const val MAX_TILE_DOWNLOAD_ATTEMPTS = 2
+        const val TILE_RETRY_DELAY_MS = 150L
     }
 
     init {
@@ -143,79 +151,115 @@ class OfflineMapManager(private val context: Context) {
                 var completed = 0
                 var downloaded = 0
                 var failed = 0
-                var consecutiveFailures = 0
+                val executor = Executors.newFixedThreadPool(MAX_CONCURRENT_TILE_DOWNLOADS)
 
-                mainHandler.post { onProgress(5, 0, total) }
+                try {
+                    mainHandler.post { onProgress(5, 0, total) }
+                    val completionService = ExecutorCompletionService<Boolean>(executor)
 
-                for ((zoom, x, y) in tilesToFetch) {
-                    val tileIndex = MapTileIndex.getTileIndex(zoom, x, y)
-                    try {
-                        if (writer.exists(tileSource, tileIndex)) {
+                    // Fetch the network responses in parallel, but serialize writes to
+                    // SqlTileWriter because its SQLite-backed cache is shared.
+                    tilesToFetch.forEach { (zoom, x, y) ->
+                        completionService.submit(Callable {
+                            downloadTile(writer, tileSource, userAgent, zoom, x, y)
+                        })
+                    }
+
+                    repeat(total) {
+                        if (completionService.take().get()) {
                             downloaded++
-                            consecutiveFailures = 0
                         } else {
-                            val url = URL("https://tile.openstreetmap.org/$zoom/$x/$y.png")
-                            var conn: HttpURLConnection? = null
-                            try {
-                                conn = (url.openConnection() as HttpURLConnection).apply {
-                                    setRequestProperty("User-Agent", userAgent)
-                                    connectTimeout = 3000
-                                    readTimeout = 5000
-                                    instanceFollowRedirects = true
-                                }
-                                if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                                    conn.inputStream.use { stream ->
-                                        val bytes = stream.readBytes()
-                                        if (bytes.isEmpty()) {
-                                            throw IllegalStateException("empty tile response")
-                                        }
-                                        ByteArrayInputStream(bytes).use { bais ->
-                                            writer.saveFile(tileSource, tileIndex, bais, null)
-                                        }
-                                    }
-                                    downloaded++
-                                    consecutiveFailures = 0
-                                } else {
-                                    failed++
-                                    consecutiveFailures++
-                                    Log.w("OfflineMapManager", "Tile $zoom/$x/$y returned HTTP ${conn.responseCode}")
-                                }
-                            } finally {
-                                conn?.disconnect()
-                            }
+                            failed++
                         }
-                    } catch (e: Exception) {
-                        failed++
-                        consecutiveFailures++
-                        Log.w("OfflineMapManager", "Tile $zoom/$x/$y fetch failed: ${e.message}")
+                        completed++
+                        val completedNow = completed
+                        val pct = ((completedNow.toFloat() / total.toFloat()) * 95).toInt().coerceIn(5, 95)
+                        mainHandler.post { onProgress(pct, completedNow, total) }
                     }
 
-                    completed++
-                    val pct = ((completed.toFloat() / total.toFloat()) * 95).toInt().coerceIn(5, 95)
-                    mainHandler.post { onProgress(pct, completed, total) }
-                    if (consecutiveFailures >= MAX_CONSECUTIVE_TILE_FAILURES) {
-                        Log.w("OfflineMapManager", "Stopping map download after $consecutiveFailures consecutive tile failures")
-                        break
+                    val success = failed == 0 && downloaded == total
+                    val resultMessage = if (success) {
+                        null
+                    } else {
+                        "Downloaded $downloaded of $total map tiles. $failed tile(s) could not be downloaded."
                     }
-                    // Polite delay between tile fetches to respect OSM server guidelines
-                    try { Thread.sleep(30) } catch (_: InterruptedException) {}
-                }
-
-                val success = failed == 0 && downloaded == total
-                val resultMessage = if (success) {
-                    null
-                } else {
-                    "Downloaded $downloaded of $total map tiles. $failed tile(s) could not be downloaded."
-                }
-                mainHandler.post {
-                    onProgress(if (success) 100 else 95, total, total)
-                    onComplete(success, resultMessage)
+                    mainHandler.post {
+                        onProgress(if (success) 100 else 95, total, total)
+                        onComplete(success, resultMessage)
+                    }
+                } finally {
+                    executor.shutdownNow()
                 }
             } catch (e: Exception) {
                 Log.e("OfflineMapManager", "Tile pre-download failed", e)
                 mainHandler.post { onComplete(false, e.message) }
             }
         }.start()
+    }
+
+    private fun downloadTile(
+        writer: SqlTileWriter,
+        tileSource: ITileSource,
+        userAgent: String,
+        zoom: Int,
+        x: Int,
+        y: Int
+    ): Boolean {
+        val tileIndex = MapTileIndex.getTileIndex(zoom, x, y)
+        val alreadyCached = synchronized(writer) {
+            writer.exists(tileSource, tileIndex)
+        }
+        if (alreadyCached) return true
+
+        var lastFailure: String? = null
+        for (attempt in 1..MAX_TILE_DOWNLOAD_ATTEMPTS) {
+            var connection: HttpURLConnection? = null
+            try {
+                val url = URL("https://tile.openstreetmap.org/$zoom/$x/$y.png")
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("User-Agent", userAgent)
+                    connectTimeout = 3000
+                    readTimeout = 5000
+                    instanceFollowRedirects = true
+                }
+
+                if (connection.responseCode == HttpURLConnection.HTTP_OK) {
+                    val bytes = connection.inputStream.use { it.readBytes() }
+                    if (bytes.isEmpty()) {
+                        throw IllegalStateException("empty tile response")
+                    }
+
+                    synchronized(writer) {
+                        // The cache may have been populated while this request was
+                        // in flight, so avoid replacing an existing tile.
+                        if (!writer.exists(tileSource, tileIndex)) {
+                            ByteArrayInputStream(bytes).use { input ->
+                                writer.saveFile(tileSource, tileIndex, input, null)
+                            }
+                        }
+                    }
+                    return true
+                }
+
+                lastFailure = "HTTP ${connection.responseCode}"
+            } catch (e: Exception) {
+                lastFailure = e.message ?: e.javaClass.simpleName
+            } finally {
+                connection?.disconnect()
+            }
+
+            if (attempt < MAX_TILE_DOWNLOAD_ATTEMPTS) {
+                try {
+                    Thread.sleep(TILE_RETRY_DELAY_MS * attempt)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+            }
+        }
+
+        Log.w("OfflineMapManager", "Tile $zoom/$x/$y fetch failed after retries: $lastFailure")
+        return false
     }
 
     private fun hasValidatedInternetConnection(): Boolean {

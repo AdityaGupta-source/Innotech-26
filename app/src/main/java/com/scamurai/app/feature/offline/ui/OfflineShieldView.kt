@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -62,6 +63,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     private var isMapDownloading = false
     private var mapDownloadPercent = 0
     private var mapDownloadStatusText = ""
+    private var lastMapProgressRenderAt = 0L
     private var selectedMarker: SafetyMarker? = null
     private val downloadingLanguageCodes = mutableSetOf<String>()
     private var isTranslating = false
@@ -686,43 +688,14 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
                 addView(progressCard)
             } else {
                 val downloadMapBtn = actionButton(
-                    "Download Offline Map Pack (18.4 MB)",
+                    "Download Offline Map Pack",
                     R.drawable.ic_product_check,
                     isPrimary = true
                 ).apply {
                     layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(46), top = 12)
                     isEnabled = !isMapDownloading
                     setOnClickListener {
-                        isMapDownloading = true
-                        mapDownloadPercent = 0
-                        mapDownloadStatusText = "Checking internet connection…"
-                        render()
-
-                        val downloadRegion = activeRegion
-                        mapManager.downloadRegionTilesAsync(
-                            downloadRegion,
-                            onProgress = { pct, current, total ->
-                                mapDownloadPercent = pct
-                                mapDownloadStatusText = "Caching street tiles: $current of $total ($pct%)"
-                                post { render() }
-                            },
-                            onComplete = { success, error ->
-                                isMapDownloading = false
-                                repository.setMapDownloaded(downloadRegion.id, success)
-                                post {
-                                    if (success) {
-                                        Toast.makeText(context, "Map cached! Full offline navigation ready for ${downloadRegion.regionTitle}.", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            error ?: "Could not download the map. Check your internet connection and try again.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                    render()
-                                }
-                            }
-                        )
+                        startMapDownload(activeRegion, "Caching")
                     }
                 }
                 addView(downloadMapBtn)
@@ -751,36 +724,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
                 isFocusable = true
                 setOnClickListener {
                     repository.setMapDownloaded(activeRegion.id, false)
-                    isMapDownloading = true
-                    mapDownloadPercent = 0
-                    mapDownloadStatusText = "Checking internet connection…"
-                    render()
-
-                    val downloadRegion = activeRegion
-                    mapManager.downloadRegionTilesAsync(
-                        downloadRegion,
-                        onProgress = { pct, current, total ->
-                            mapDownloadPercent = pct
-                            mapDownloadStatusText = "Re-caching tiles: $current of $total ($pct%)"
-                            post { render() }
-                        },
-                        onComplete = { success, error ->
-                            isMapDownloading = false
-                            repository.setMapDownloaded(downloadRegion.id, success)
-                            post {
-                                if (success) {
-                                    Toast.makeText(context, "Tiles updated successfully!", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(
-                                        context,
-                                        error ?: "Could not update the map. Check your internet connection and try again.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                                render()
-                            }
-                        }
-                    )
+                    startMapDownload(activeRegion, "Re-caching")
                 }
             }
             headerRow.addView(reDownloadBtn)
@@ -1071,6 +1015,47 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             row.addView(textCol)
             addView(row)
         }
+    }
+
+    private fun startMapDownload(downloadRegion: DestinationRegion, statusPrefix: String) {
+        isMapDownloading = true
+        mapDownloadPercent = 0
+        mapDownloadStatusText = "Checking internet connection…"
+        lastMapProgressRenderAt = 0L
+        render()
+
+        mapManager.downloadRegionTilesAsync(
+            downloadRegion,
+            onProgress = { pct, current, total ->
+                mapDownloadPercent = pct
+                mapDownloadStatusText = "$statusPrefix street tiles: $current of $total ($pct%)"
+
+                // Rendering the entire ScrollView for every tile is expensive. The
+                // downloader still reports every tile, but refresh the UI at most
+                // four times per second so network work is not blocked by layout.
+                val now = SystemClock.uptimeMillis()
+                if (current == total || now - lastMapProgressRenderAt >= 250L) {
+                    lastMapProgressRenderAt = now
+                    post { if (isMapDownloading) render() }
+                }
+            },
+            onComplete = { success, error ->
+                isMapDownloading = false
+                repository.setMapDownloaded(downloadRegion.id, success)
+                post {
+                    if (success) {
+                        Toast.makeText(context, "Map cached! Full offline navigation ready for ${downloadRegion.regionTitle}.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(
+                            context,
+                            error ?: "Could not download the map. Check your internet connection and try again.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    render()
+                }
+            }
+        )
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
