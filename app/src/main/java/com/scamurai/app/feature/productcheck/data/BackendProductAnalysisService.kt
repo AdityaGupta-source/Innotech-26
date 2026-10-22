@@ -165,8 +165,8 @@ class BackendProductAnalysisService : ProductAnalysisService {
     private fun postJson(endpoint: String, jsonBody: String): String {
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 5_000
-            readTimeout = 50_000
+            connectTimeout = 60_000
+            readTimeout = 120_000
             doOutput = true
             doInput = true
             setRequestProperty("Accept", "application/json")
@@ -240,15 +240,15 @@ class BackendProductAnalysisService : ProductAnalysisService {
             throw AnalysisException("The configured analysis service must use HTTPS.")
         }
 
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = 45_000
-            doOutput = true
-            doInput = true
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        }
+            val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 60_000
+                readTimeout = 120_000
+                doOutput = true
+                doInput = true
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
 
         try {
             connection.outputStream.use { output ->

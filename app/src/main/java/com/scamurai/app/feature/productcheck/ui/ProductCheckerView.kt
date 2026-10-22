@@ -43,7 +43,7 @@ import kotlin.math.min
 class ProductCheckerView(
     context: Context,
     private val analysisService: ProductAnalysisService
-) : FrameLayout(context) {
+) : LinearLayout(context) {
 
     private val density = resources.displayMetrics.density
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -91,6 +91,7 @@ class ProductCheckerView(
     private var chatPendingBase64: String? = null
 
     init {
+        orientation = LinearLayout.VERTICAL
         setBackgroundColor(color(R.color.midnight_navy))
         buildViews()
         showLaunchpad()
@@ -572,11 +573,10 @@ class ProductCheckerView(
             }
             setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
-                    // Ask Android to keep the complete input field above the IME.
-                    post {
-                        requestRectangleOnScreen(Rect(0, 0, width, height), true)
+                    // Ensure the chat scrolls to the bottom so the input is visible above the keyboard
+                    postDelayed({
                         scrollChatToBottom()
-                    }
+                    }, 200)
                 }
             }
         }
@@ -987,12 +987,13 @@ class ProductCheckerView(
         loadingStatusRunnable?.let(mainHandler::removeCallbacks)
         loadingStatusRunnable = null
         if (isLoading) {
-            chatLoadingText.text = "Checking your message…"
+            chatLoadingText.text = "Sending request to Scamurai Guard..."
             loadingStatusRunnable = Runnable {
                 if (chatRequestInFlight) {
-                    chatLoadingText.text = "Still checking… this can take a little longer."
+                    chatLoadingText.text = "Fetching official standards & analyzing data..."
                 }
-            }.also { mainHandler.postDelayed(it, 12_000) }
+                mainHandler.postDelayed(loadingStatusRunnable!!, 8_000)
+            }.also { mainHandler.postDelayed(it, 8_000) }
         }
     }
 
