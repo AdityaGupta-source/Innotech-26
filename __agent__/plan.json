@@ -2,22 +2,22 @@
   "schema_version": 1,
   "items": [
     {
-      "title": "Review the current branch after backend and Android validation",
-      "status": "done"
-    },
-    {
-      "title": "Harden the product-analysis and authentication implementation",
-      "status": "done"
-    },
-    {
-      "title": "Add the next user-facing safety foundation without breaking existing scope",
-      "status": "done"
-    },
-    {
-      "title": "Run the full validation suite and summarize the resulting state",
+      "title": "Trace follow-up request handling and fallback response",
       "status": "in-progress"
+    },
+    {
+      "title": "Make follow-up answers question-aware and proof-aware",
+      "status": "pending"
+    },
+    {
+      "title": "Add tests for contextual follow-up behavior",
+      "status": "pending"
+    },
+    {
+      "title": "Run backend and Android checks",
+      "status": "pending"
     }
   ],
-  "updated_at": "2026-10-21T18:12:36.091Z",
-  "session_id": "01a15f0d-1644-71fe-94fc-9414618dff78"
+  "updated_at": "2026-10-21T21:23:53.265Z",
+  "session_id": "01a16044-ef57-72e8-8493-30c2b685449f"
 }

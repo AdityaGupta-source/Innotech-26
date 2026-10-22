@@ -1,117 +1,130 @@
 package com.scamurai.app.feature.productcheck.ui
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Color
+import android.graphics.PorterDuff
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
-import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
-import android.provider.OpenableColumns
+import android.text.InputType
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import com.scamurai.app.R
 import com.scamurai.app.feature.productcheck.domain.ProductAnalysisService
 import com.scamurai.app.feature.productcheck.domain.model.*
 import java.io.ByteArrayOutputStream
-import java.io.IOException
+import java.util.UUID
 import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * Clean Launchpad transitioning to RAG-powered Conversational Authenticity Guard.
+ * Displays expandable FAQ-style seller interrogation questions separated into rectangular cards above the chat.
+ */
 class ProductCheckerView(
     context: Context,
     private val analysisService: ProductAnalysisService
-) : ScrollView(context) {
+) : FrameLayout(context) {
+
     private val density = resources.displayMetrics.density
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val content = LinearLayout(context)
-    private val categories = listOf(
-        "Electronics",
-        "Clothing",
-        "Footwear",
-        "Jewellery",
-        "Cosmetics",
-        "Handicrafts",
-        "Branded goods",
-        "Other"
-    )
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    private lateinit var productPreview: ImageView
-    private lateinit var imageStatus: TextView
-    private lateinit var chooseImageButton: Button
-    private lateinit var takePhotoButton: Button
-    private lateinit var productNameInput: EditText
-    private lateinit var categorySpinner: Spinner
-    private lateinit var sellerClaimsInput: EditText
-    private lateinit var addEvidenceButton: Button
-    private lateinit var evidenceList: LinearLayout
-    private lateinit var analyzeButton: Button
-    private lateinit var loadingIndicator: ProgressBar
-    private lateinit var analysisStatus: TextView
-    private lateinit var questionsContainer: LinearLayout
-    private lateinit var resultsContainer: LinearLayout
+    // Two main view modes
+    private lateinit var launchpadView: ScrollView
+    private lateinit var chatContainerView: LinearLayout
 
-    private var productBitmap: Bitmap? = null
-    private var productImageMimeType: String? = null
-    private val evidenceEntries = mutableListOf<EvidenceEntry>()
-    private var analysisInProgress = false
+    // Launchpad fields
+    private lateinit var launchpadProductName: EditText
+    private lateinit var launchpadSellerClaims: EditText
+    private lateinit var launchpadPhotoPreview: ImageView
+    private lateinit var launchpadPhotoStatus: TextView
+    private lateinit var launchpadStartBtn: Button
+    private lateinit var launchpadLoadingBar: ProgressBar
+    private lateinit var launchpadErrorText: TextView
+
+    private var initialProductBitmap: Bitmap? = null
+    private var initialProductBase64: String? = null
+
+    // Chat fields
+    private var currentSessionId: String? = null
+    private val chatMessages = mutableListOf<ChatMessageItem>()
+
+    private lateinit var chatHeaderTitle: TextView
+    private lateinit var faqQuestionsSection: LinearLayout
+    private lateinit var faqQuestionsContainer: LinearLayout
+    private lateinit var officialStandardSection: LinearLayout
+    private lateinit var officialAuthorityText: TextView
+    private lateinit var officialMarkText: TextView
+    private lateinit var officialPortalText: TextView
+
+    private lateinit var chatScrollView: ScrollView
+    private lateinit var chatMessagesList: LinearLayout
+    private lateinit var chatPreviewBar: LinearLayout
+    private lateinit var chatPreviewImage: ImageView
+    private lateinit var chatMessageInput: EditText
+    private lateinit var chatSendBtn: FrameLayout
+    private lateinit var chatLoadingBar: ProgressBar
+    private lateinit var chatLoadingText: TextView
+
+    private var chatPendingBitmap: Bitmap? = null
+    private var chatRequestInFlight = false
+    private var loadingStatusRunnable: Runnable? = null
+    private var chatPendingBase64: String? = null
 
     init {
         setBackgroundColor(color(R.color.midnight_navy))
-        isFillViewport = true
-        clipToPadding = false
-        setPadding(dp(20), dp(22), dp(20), dp(32))
-        content.orientation = LinearLayout.VERTICAL
-        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        buildScreen()
+        buildViews()
+        showLaunchpad()
     }
 
-    private fun buildScreen() {
-        content.addView(buildBrandHeader())
-        content.addView(space(24))
-        content.addView(textView(getString(R.string.product_checker_title), 30f, R.color.text_white, Typeface.BOLD))
-        content.addView(textView(getString(R.string.product_checker_description), 15f, R.color.muted_gray).apply {
-            setLineSpacing(dp(3).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-        })
-        content.addView(space(22))
-        content.addView(buildImageCard())
-        content.addView(space(16))
-        content.addView(buildDetailsCard())
-        content.addView(space(16))
-        content.addView(buildEvidenceCard())
-        content.addView(space(18))
-        content.addView(buildAnalyzeArea())
-        content.addView(space(18))
-        content.addView(buildQuestionsCard())
-        content.addView(space(16))
-        resultsContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(resultsContainer, marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    private fun buildViews() {
+        // Build Screen 1: Clean Launchpad
+        launchpadView = buildLaunchpad()
+        addView(launchpadView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+        // Build Screen 2: Interactive Chat with FAQ Questions
+        chatContainerView = buildChatView()
+        chatContainerView.visibility = View.GONE
+        addView(chatContainerView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    private fun buildBrandHeader(): View {
-        val row = LinearLayout(context).apply {
+    // ─────────────────────────────────────────────────────────────────────────────
+    // SCREEN 1: CLEAN LAUNCHPAD
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    private fun buildLaunchpad(): ScrollView {
+        val scroll = ScrollView(context).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(dp(20), dp(22), dp(20), dp(32))
+        }
+
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+
+        // Brand Banner
+        val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -119,714 +132,1022 @@ class ProductCheckerView(
             setImageResource(R.drawable.ic_shield)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = getDrawable(R.drawable.bg_shield_badge)
-            contentDescription = getString(R.string.app_name)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         }
-        row.addView(badge, LinearLayout.LayoutParams(dp(48), dp(48)))
-        val labels = LinearLayout(context).apply {
+        header.addView(badge)
+
+        val titleCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = marginParams(0, LayoutParams.WRAP_CONTENT, start = 14)
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(14)
+            }
         }
-        labels.addView(textView(getString(R.string.app_name), 24f, R.color.text_white, Typeface.BOLD))
-        labels.addView(textView(getString(R.string.protection_label), 10f, R.color.electric_green, Typeface.BOLD).apply {
+        titleCol.addView(TextView(context).apply {
+            text = "Scamurai Authenticity"
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.text_white))
+        })
+        titleCol.addView(TextView(context).apply {
+            text = "OFFICIAL REGULATORY SHIELD"
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.electric_green))
             letterSpacing = 0.12f
-            layoutParams = marginParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, top = 4)
+            setPadding(0, dp(3), 0, 0)
         })
-        row.addView(labels)
-        return row
-    }
+        header.addView(titleCol)
+        content.addView(header)
 
-    private fun buildImageCard(): View {
-        val card = card()
-        card.addView(sectionHeading(getString(R.string.product_image_title)))
-        card.addView(textView(getString(R.string.product_image_hint), 13f, R.color.muted_gray).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-        })
-        productPreview = ImageView(context).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            background = getDrawable(R.drawable.bg_image_placeholder)
-            contentDescription = getString(R.string.no_image_selected)
-            setImageResource(R.drawable.ic_image)
-            setColorFilter(color(R.color.muted_gray))
-        }
-        card.addView(productPreview, marginParams(LayoutParams.MATCH_PARENT, dp(180), top = 16))
-        imageStatus = textView(getString(R.string.no_image_selected), 12f, R.color.muted_gray).apply {
-            gravity = Gravity.CENTER
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
-        }
-        card.addView(imageStatus)
-        val actions = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 14)
-        }
-        takePhotoButton = actionButton(getString(R.string.take_photo), R.drawable.ic_camera)
-        chooseImageButton = actionButton(getString(R.string.choose_image), R.drawable.ic_image)
-        actions.addView(takePhotoButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
-        actions.addView(chooseImageButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6) })
-        card.addView(actions)
-        takePhotoButton.setOnClickListener { openCamera() }
-        chooseImageButton.setOnClickListener { openImagePicker() }
-        return card
-    }
+        content.addView(space(24))
 
-    private fun buildDetailsCard(): View {
-        val card = card()
-        card.addView(sectionHeading(getString(R.string.product_details_title)))
-        card.addView(fieldLabel(getString(R.string.product_name_label)))
-        productNameInput = editText(getString(R.string.product_name_hint), multiLine = false).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(52), top = 7)
-        }
-        card.addView(productNameInput)
-        card.addView(fieldLabel(getString(R.string.category_label)).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 16)
+        // Headline
+        content.addView(TextView(context).apply {
+            text = "Verify Before You Buy"
+            textSize = 28f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.text_white))
         })
-        categorySpinner = Spinner(context, Spinner.MODE_DROPDOWN).apply {
-            adapter = CategoryAdapter(context, categories)
-            setBackgroundResource(R.drawable.bg_input)
-            setPadding(dp(12), 0, dp(12), 0)
-        }
-        card.addView(categorySpinner, marginParams(LayoutParams.MATCH_PARENT, dp(52), top = 7))
-        card.addView(fieldLabel(getString(R.string.seller_claims_label)).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 16)
+        content.addView(TextView(context).apply {
+            text = "Check any product against official government and industry standards. Discover required certifications, test methods, and questions to ask the vendor."
+            textSize = 14f
+            setTextColor(color(R.color.muted_gray))
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(0, dp(8), 0, dp(20))
         })
-        sellerClaimsInput = editText(getString(R.string.seller_claims_hint), multiLine = true).apply {
-            minHeight = dp(112)
-            gravity = Gravity.TOP or Gravity.START
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(120), top = 7)
-        }
-        card.addView(sellerClaimsInput)
-        return card
-    }
 
-    private fun buildEvidenceCard(): View {
-        val card = card()
-        card.addView(sectionHeading(getString(R.string.supporting_evidence_title)))
-        card.addView(textView(getString(R.string.supporting_evidence_hint), 13f, R.color.muted_gray).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-        })
-        addEvidenceButton = actionButton(getString(R.string.add_evidence), R.drawable.ic_add).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(48), top = 14)
-            setOnClickListener { openEvidencePicker() }
-        }
-        card.addView(addEvidenceButton)
-        evidenceList = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-        }
-        card.addView(evidenceList)
-        renderEvidenceList()
-        return card
-    }
-
-    private fun buildAnalyzeArea(): View {
-        val wrapper = LinearLayout(context).apply {
+        // Main Input Card
+        val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = getDrawable(R.drawable.bg_checker_card)
             setPadding(dp(18), dp(18), dp(18), dp(18))
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        wrapper.addView(textView(getString(R.string.analysis_disclosure), 12f, R.color.muted_gray).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-        })
-        analyzeButton = Button(context).apply {
-            text = getString(R.string.analyze_product)
+
+        // Product Name Input
+        card.addView(fieldLabel("WHAT ARE YOU BUYING?"))
+        launchpadProductName = EditText(context).apply {
+            hint = "e.g. Kashmiri Pashmina, Nike Shoes, Gold Bangle..."
+            setHintTextColor(color(R.color.muted_gray))
+            setTextColor(color(R.color.text_white))
+            textSize = 14f
+            background = getDrawable(R.drawable.bg_input)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(14)
+            }
+        }
+        card.addView(launchpadProductName)
+
+        // Seller Claims Input
+        card.addView(fieldLabel("SELLER'S CLAIMS & PRICE (OPTIONAL)"))
+        launchpadSellerClaims = EditText(context).apply {
+            hint = "e.g. Seller claims 100% pure Cashmere for ₹2,500"
+            setHintTextColor(color(R.color.muted_gray))
+            setTextColor(color(R.color.text_white))
+            textSize = 14f
+            background = getDrawable(R.drawable.bg_input)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            maxLines = 3
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(16)
+            }
+        }
+        card.addView(launchpadSellerClaims)
+
+        // Photo Upload Area
+        card.addView(fieldLabel("PRODUCT PHOTO (RECOMMENDED)"))
+        launchpadPhotoPreview = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = getDrawable(R.drawable.bg_image_placeholder)
+            setImageResource(R.drawable.ic_image)
+            setColorFilter(color(R.color.muted_gray))
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(150)).apply {
+                topMargin = dp(8)
+            }
+        }
+        card.addView(launchpadPhotoPreview)
+
+        launchpadPhotoStatus = TextView(context).apply {
+            text = "No photo selected yet"
+            textSize = 12f
+            setTextColor(color(R.color.muted_gray))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(10))
+        }
+        card.addView(launchpadPhotoStatus)
+
+        // Camera / Gallery Buttons
+        val photoBtnsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        val takePhotoBtn = Button(context).apply {
+            text = "Take Photo"
             isAllCaps = false
-            textSize = 16f
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.text_white))
+            background = getDrawable(R.drawable.bg_secondary_action)
+            val icon = getDrawable(R.drawable.ic_camera)
+            icon?.setTint(color(R.color.electric_green))
+            setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+            compoundDrawablePadding = dp(6)
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener { launchCamera(REQUEST_LAUNCHPAD_CAMERA) }
+        }
+        val galleryBtn = Button(context).apply {
+            text = "Pick Image"
+            isAllCaps = false
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.text_white))
+            background = getDrawable(R.drawable.bg_secondary_action)
+            val icon = getDrawable(R.drawable.ic_image)
+            icon?.setTint(color(R.color.accent_blue))
+            setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+            compoundDrawablePadding = dp(6)
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener { launchGalleryPicker(REQUEST_LAUNCHPAD_GALLERY) }
+        }
+        photoBtnsRow.addView(takePhotoBtn)
+        photoBtnsRow.addView(galleryBtn)
+        card.addView(photoBtnsRow)
+
+        content.addView(card)
+
+        content.addView(space(18))
+
+        // Loading bar
+        launchpadLoadingBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(6))
+        }
+        content.addView(launchpadLoadingBar)
+
+        // Error text
+        launchpadErrorText = TextView(context).apply {
+            textSize = 13f
+            setTextColor(color(R.color.danger_coral))
+            visibility = View.GONE
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
+        content.addView(launchpadErrorText)
+
+        // Start Authenticity Check Button
+        launchpadStartBtn = Button(context).apply {
+            text = "Start Authenticity Check"
+            isAllCaps = false
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(color(R.color.dark_icon))
             background = getDrawable(R.drawable.bg_primary_action)
-            stateListAnimator = null
-            minHeight = dp(54)
-            setPadding(dp(16), 0, dp(16), 0)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(54), top = 16)
-            setOnClickListener { beginAnalysis() }
+            val icon = getDrawable(R.drawable.ic_product_check)
+            icon?.setColorFilter(color(R.color.dark_icon), PorterDuff.Mode.SRC_IN)
+            setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
+            compoundDrawablePadding = dp(8)
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(52)).apply {
+                topMargin = dp(8)
+            }
+            setOnClickListener { handleStartCheck() }
         }
-        wrapper.addView(analyzeButton)
-        val statusRow = LinearLayout(context).apply {
+        content.addView(launchpadStartBtn)
+
+        scroll.addView(content)
+        return scroll
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // SCREEN 2: INTERACTIVE CHAT WITH EXPANDABLE FAQ QUESTIONS
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    private fun buildChatView(): LinearLayout {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        }
+
+        // Chat Header with Back button and Product Name
+        val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 12)
-        }
-        loadingIndicator = ProgressBar(context).apply {
-            isIndeterminate = true
-            visibility = View.GONE
-        }
-        statusRow.addView(loadingIndicator, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
-        analysisStatus = textView("", 13f, R.color.muted_gray).apply { visibility = View.GONE }
-        statusRow.addView(analysisStatus, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        wrapper.addView(statusRow)
-        return wrapper
-    }
-
-    private fun buildQuestionsCard(): View {
-        val card = card()
-        card.addView(sectionHeading(getString(R.string.questions_title)))
-        questionsContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-        }
-        card.addView(questionsContainer)
-        renderQuestions(emptyList())
-        return card
-    }
-
-    private fun beginAnalysis() {
-        if (analysisInProgress) return
-        findFocus()?.clearFocus()
-        val name = productNameInput.text.toString().trim()
-        val claims = sellerClaimsInput.text.toString().trim()
-        if (productBitmap == null && name.isBlank() && claims.isBlank()) {
-            showError("Add a product photo, product name, or seller claim before analyzing.")
-            if (name.isBlank()) productNameInput.requestFocus()
-            return
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setBackgroundColor(color(R.color.navy_navigation))
         }
 
-        analysisInProgress = true
-        analyzeButton.isEnabled = false
-        loadingIndicator.visibility = View.VISIBLE
-        analysisStatus.visibility = View.VISIBLE
-        analysisStatus.setTextColor(color(R.color.muted_gray))
-        analysisStatus.text = getString(R.string.analysis_loading)
-        resultsContainer.removeAllViews()
-
-        val category = categories.getOrNull(categorySpinner.selectedItemPosition) ?: categories.last()
-        Thread {
-            val requestResult = runCatching {
-                ProductAnalysisRequest(
-                    productName = name,
-                    category = category,
-                    sellerClaims = claims,
-                    productImageMimeType = productImageMimeType,
-                    productImageBase64 = productBitmap?.let { encodeBitmap(it) },
-                    evidence = evidenceEntries.map { entry ->
-                        EvidencePayload(
-                            name = if (entry.relation.isBlank()) entry.name else "${entry.name} — relates to: ${entry.relation}",
-                            mimeType = entry.mimeType,
-                            base64 = readUriAsBase64(entry.uri)
-                        )
-                    }
-                )
-            }
-            mainHandler.post {
-                requestResult.fold(
-                    onSuccess = { request ->
-                        analysisService.analyze(request) { result ->
-                            analysisInProgress = false
-                            analyzeButton.isEnabled = true
-                            loadingIndicator.visibility = View.GONE
-                            result.fold(
-                                onSuccess = { assessment -> showAssessment(assessment) },
-                                onFailure = { error -> showError(error.message ?: getString(R.string.assessment_not_available)) }
-                            )
-                        }
-                    },
-                    onFailure = { error ->
-                        analysisInProgress = false
-                        analyzeButton.isEnabled = true
-                        loadingIndicator.visibility = View.GONE
-                        showError("The selected product information could not be prepared: ${error.message ?: "unsupported file"}")
-                    }
-                )
-            }
-        }.apply {
-            setName("scamurai-product-request-preparation")
-            start()
-        }
-    }
-
-    private fun showAssessment(assessment: ProductAssessment) {
-        analysisStatus.visibility = View.VISIBLE
-        analysisStatus.setTextColor(color(R.color.electric_green))
-        analysisStatus.text = "Analysis complete. Review the evidence limits before deciding."
-        resultsContainer.removeAllViews()
-
-        val card = card()
-        card.addView(sectionHeading(getString(R.string.results_title)))
-        val status = TextView(context).apply {
-            text = statusText(assessment.overallStatus)
+        val backBtn = TextView(context).apply {
+            text = "← New Check"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.accent_blue))
+            background = getDrawable(R.drawable.bg_secondary_action)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showLaunchpad() }
+        }
+        header.addView(backBtn)
+
+        chatHeaderTitle = TextView(context).apply {
+            text = "Authenticity Guard"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.text_white))
             gravity = Gravity.CENTER
-            setTextColor(statusTextColor(assessment.overallStatus))
-            background = statusBackground(assessment.overallStatus)
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-            layoutParams = marginParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, top = 12)
-        }
-        card.addView(status)
-        if (productBitmap != null) {
-            val image = ImageView(context).apply {
-                setImageBitmap(productBitmap)
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                contentDescription = "Product image in assessment"
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+                marginEnd = dp(10)
             }
-            card.addView(image, marginParams(LayoutParams.MATCH_PARENT, dp(150), top = 14))
         }
-        card.addView(resultLabel("Product name"))
-        card.addView(resultText(assessment.productName))
-        card.addView(resultLabel("Seller's claims", top = 12))
-        card.addView(resultText(assessment.sellerClaims.ifBlank { "No seller claims were provided." }))
-        card.addView(resultLabel("Assessment explanation", top = 12))
-        card.addView(resultText(assessment.explanation))
-        card.addView(textView("AI observations and suggestions are not independent proof. A VERIFIED status is shown only when the response identifies a trusted source for a specific claim.", 12f, R.color.muted_gray).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
+        header.addView(chatHeaderTitle)
+        root.addView(header)
+
+        // Scrollable Chat area containing FAQ Questions Accordion + Official Standard + Chat Messages
+        chatScrollView = ScrollView(context).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(dp(16), dp(10), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+
+        val scrollContent = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+
+        // 1. TOP SECTION: Expandable FAQ Questions Accordion
+        faqQuestionsSection = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14)
+            }
+        }
+        faqQuestionsSection.addView(TextView(context).apply {
+            text = "❓ Questions to Ask the Seller (Tap to expand)"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.warning_amber))
+            setPadding(0, 0, 0, dp(8))
         })
-        if (assessment.warningSigns.isNotEmpty()) {
-            card.addView(resultLabel("Specific warning signs", top = 16))
-            addBulletList(card, assessment.warningSigns, "No specific warning signs were returned.")
+        faqQuestionsContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
-        if (assessment.trustedVerificationSource.isNotBlank()) {
-            card.addView(resultLabel("Trusted source", top = 12))
-            card.addView(resultText(assessment.trustedVerificationSource))
+        faqQuestionsSection.addView(faqQuestionsContainer)
+        scrollContent.addView(faqQuestionsSection)
+
+        // 2. MIDDLE SECTION: Official Regulatory Standard Card
+        officialStandardSection = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(color(R.color.card_navy))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), color(R.color.accent_blue))
+            }
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14)
+            }
         }
-        card.addView(resultLabel(getString(R.string.claims_examined_title), top = 18))
-        addClaims(card, assessment.claimsExamined)
-        card.addView(resultLabel(getString(R.string.evidence_review_title), top = 18))
-        addEvidenceReviews(card, assessment.evidenceReview)
-        card.addView(resultLabel(getString(R.string.checks_incomplete_title), top = 18))
-        addBulletList(card, assessment.incompleteChecks, "No incomplete checks were returned; confirm the source limitations above before relying on the result.")
-        card.addView(resultLabel(getString(R.string.next_steps_title), top = 18))
-        addBulletList(card, assessment.recommendations, "No specific next step was returned. Consider asking for claim-specific documentation before buying.")
-        resultsContainer.addView(card)
-        renderQuestions(assessment.questions)
+        officialStandardSection.addView(TextView(context).apply {
+            text = "🏛️ Official Regulatory Standard (RAG Grounded)"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.accent_blue))
+        })
+        officialAuthorityText = TextView(context).apply {
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.text_white))
+            setPadding(0, dp(4), 0, 0)
+        }
+        officialStandardSection.addView(officialAuthorityText)
+        officialMarkText = TextView(context).apply {
+            textSize = 12f
+            setTextColor(color(R.color.electric_green))
+            setPadding(0, dp(2), 0, 0)
+        }
+        officialStandardSection.addView(officialMarkText)
+        officialPortalText = TextView(context).apply {
+            textSize = 11f
+            setTextColor(color(R.color.muted_gray))
+            setPadding(0, dp(3), 0, 0)
+        }
+        officialStandardSection.addView(officialPortalText)
+        scrollContent.addView(officialStandardSection)
+
+        // 3. BOTTOM SECTION: Chat Messages List
+        chatMessagesList = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+        scrollContent.addView(chatMessagesList)
+
+        chatScrollView.addView(scrollContent)
+        root.addView(chatScrollView)
+
+        // Pending Attachment bar in chat
+        chatPreviewBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setBackgroundColor(color(R.color.card_navy))
+        }
+        chatPreviewImage = ImageView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = getDrawable(R.drawable.bg_image_placeholder)
+        }
+        chatPreviewBar.addView(chatPreviewImage)
+        val attachLabel = TextView(context).apply {
+            text = "Evidence attached"
+            textSize = 12f
+            setTextColor(color(R.color.electric_green))
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+            }
+        }
+        chatPreviewBar.addView(attachLabel)
+        val removeAttachBtn = TextView(context).apply {
+            text = "✕"
+            textSize = 16f
+            setTextColor(color(R.color.muted_gray))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            isClickable = true
+            setOnClickListener { clearChatAttachment() }
+        }
+        chatPreviewBar.addView(removeAttachBtn)
+        root.addView(chatPreviewBar)
+
+        // Chat Loading Bar and a small status message so a slow AI response does not
+        // look like a frozen screen.
+        chatLoadingBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(4))
+        }
+        root.addView(chatLoadingBar)
+        chatLoadingText = TextView(context).apply {
+            text = "Checking your message…"
+            textSize = 12f
+            setTextColor(color(R.color.muted_gray))
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            visibility = View.GONE
+        }
+        root.addView(chatLoadingText)
+
+        // Bottom Input Row
+        val inputRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(10))
+            setBackgroundColor(color(R.color.card_navy))
+        }
+
+        val cameraBtn = ImageView(context).apply {
+            setImageResource(R.drawable.ic_camera)
+            setColorFilter(color(R.color.electric_green), PorterDuff.Mode.SRC_IN)
+            background = getDrawable(R.drawable.bg_nav_item)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            setOnClickListener { launchCamera(REQUEST_CHAT_CAMERA) }
+        }
+        inputRow.addView(cameraBtn)
+
+        val galleryBtn = ImageView(context).apply {
+            setImageResource(R.drawable.ic_image)
+            setColorFilter(color(R.color.accent_blue), PorterDuff.Mode.SRC_IN)
+            background = getDrawable(R.drawable.bg_nav_item)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = dp(6)
+            }
+            setOnClickListener { launchGalleryPicker(REQUEST_CHAT_GALLERY) }
+        }
+        inputRow.addView(galleryBtn)
+
+        chatMessageInput = EditText(context).apply {
+            hint = "Ask a follow-up question..."
+            setHintTextColor(color(R.color.muted_gray))
+            setTextColor(color(R.color.text_white))
+            textSize = 14f
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            gravity = Gravity.TOP
+            minLines = 1
+            maxLines = 4
+            setHorizontallyScrolling(false)
+            background = getDrawable(R.drawable.bg_input)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8)
+                marginEnd = dp(8)
+            }
+            setOnEditorActionListener { _, actionId, event ->
+                val sendFromKeyboard = actionId == EditorInfo.IME_ACTION_SEND ||
+                    (event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER &&
+                        event.isShiftPressed.not())
+                if (sendFromKeyboard && !chatRequestInFlight) {
+                    handleSendChatMessage()
+                    true
+                } else {
+                    false
+                }
+            }
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    // Ask Android to keep the complete input field above the IME.
+                    post {
+                        requestRectangleOnScreen(Rect(0, 0, width, height), true)
+                        scrollChatToBottom()
+                    }
+                }
+            }
+        }
+        inputRow.addView(chatMessageInput)
+
+        chatSendBtn = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            background = getDrawable(R.drawable.bg_primary_action)
+            isClickable = true
+            isFocusable = true
+            val icon = ImageView(context).apply {
+                setImageResource(R.drawable.ic_product_check)
+                setColorFilter(color(R.color.dark_icon), PorterDuff.Mode.SRC_IN)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+            }
+            addView(icon)
+            setOnClickListener { handleSendChatMessage() }
+        }
+        inputRow.addView(chatSendBtn)
+
+        root.addView(inputRow)
+        return root
     }
 
-    private fun showError(message: String) {
-        analysisStatus.visibility = View.VISIBLE
-        analysisStatus.setTextColor(color(R.color.warning_amber))
-        analysisStatus.text = message
-        loadingIndicator.visibility = View.GONE
-        resultsContainer.removeAllViews()
-        val card = card()
-        card.addView(sectionHeading(getString(R.string.analysis_error_title)))
-        card.addView(textView(message, 14f, R.color.warning_amber).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
-        })
-        card.addView(actionButton(getString(R.string.retry_analysis), R.drawable.ic_product_check).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(48), top = 14)
-            setOnClickListener { beginAnalysis() }
-        })
-        resultsContainer.addView(card)
+    // ─────────────────────────────────────────────────────────────────────────────
+    // TRANSITIONS & FLOW
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    private fun showLaunchpad() {
+        launchpadView.visibility = View.VISIBLE
+        chatContainerView.visibility = View.GONE
+        launchpadLoadingBar.visibility = View.GONE
+        launchpadErrorText.visibility = View.GONE
+        launchpadStartBtn.isEnabled = true
+        setChatLoading(false)
     }
 
-    private fun renderQuestions(questions: List<SellerQuestion>) {
-        questionsContainer.removeAllViews()
+    private fun showChatScreen(productTitle: String) {
+        launchpadView.visibility = View.GONE
+        chatContainerView.visibility = View.VISIBLE
+        chatHeaderTitle.text = if (productTitle.isNotBlank()) "Checking: $productTitle" else "Authenticity Guard"
+    }
+
+    private fun handleStartCheck() {
+        val productName = launchpadProductName.text.toString().trim()
+        val sellerClaims = launchpadSellerClaims.text.toString().trim()
+        val imageBase64 = initialProductBase64
+
+        if (productName.isEmpty() && imageBase64 == null) {
+            launchpadErrorText.text = "Please enter what you are buying or attach a photo."
+            launchpadErrorText.visibility = View.VISIBLE
+            return
+        }
+
+        launchpadErrorText.visibility = View.GONE
+        launchpadLoadingBar.visibility = View.VISIBLE
+        launchpadStartBtn.isEnabled = false
+
+        // Clear existing chat state
+        currentSessionId = null
+        chatMessages.clear()
+        chatMessagesList.removeAllViews()
+        faqQuestionsContainer.removeAllViews()
+        faqQuestionsSection.visibility = View.GONE
+        officialStandardSection.visibility = View.GONE
+
+        // Call backend API
+        analysisService.startChat(
+            productImageBase64 = imageBase64,
+            productImageMime = "image/jpeg",
+            productName = productName,
+            sellerClaims = sellerClaims,
+            callback = { result ->
+                launchpadLoadingBar.visibility = View.GONE
+                launchpadStartBtn.isEnabled = true
+
+                result.onSuccess { data ->
+                    currentSessionId = data.sessionId
+                    showChatScreen(productName)
+
+                    // 1. Populate Expandable FAQ Questions Accordion
+                    renderFaqQuestions(data.stage.suggestedSellerQuestions)
+
+                    // 2. Populate Official Regulatory Standard Card
+                    renderOfficialStandard(data.stage)
+
+                    // 3. Render initial User message
+                    val userMsg = ChatMessageItem(
+                        id = UUID.randomUUID().toString(),
+                        isUser = true,
+                        text = "Checking: $productName. Claims: ${sellerClaims.ifEmpty { "None specified" }}",
+                        imageBitmap = initialProductBitmap
+                    )
+                    chatMessages.add(userMsg)
+                    renderChatMessage(userMsg)
+
+                    // 4. Render initial AI analysis response
+                    val aiMsg = ChatMessageItem(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        text = data.replyText,
+                        stageData = data.stage
+                    )
+                    chatMessages.add(aiMsg)
+                    renderChatMessage(aiMsg)
+
+                    scrollChatToBottom()
+                }.onFailure { err ->
+                    launchpadErrorText.text = err.message ?: "Analysis service error. Try again."
+                    launchpadErrorText.visibility = View.VISIBLE
+                }
+            }
+        )
+    }
+
+    /**
+     * Renders FAQ-style seller questions separated into individual rectangular cards.
+     * Tapping on each rectangle expands/collapses the genuine answer and red flags.
+     */
+    private fun renderFaqQuestions(questions: List<SellerInterrogationQuestion>) {
+        faqQuestionsContainer.removeAllViews()
         if (questions.isEmpty()) {
-            questionsContainer.addView(textView(getString(R.string.questions_empty), 13f, R.color.muted_gray).apply {
-                setLineSpacing(dp(2).toFloat(), 1f)
-            })
+            faqQuestionsSection.visibility = View.GONE
             return
         }
-        questions.forEachIndexed { index, question ->
-            val item = LinearLayout(context).apply {
+
+        faqQuestionsSection.visibility = View.VISIBLE
+
+        questions.forEachIndexed { index, q ->
+            // Individual question rectangle
+            val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = getDrawable(R.drawable.bg_secondary_action)
-                setPadding(dp(14), dp(14), dp(14), dp(14))
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, bottom = if (index == questions.lastIndex) 0 else 10)
+                background = GradientDrawable().apply {
+                    setColor(color(R.color.surface_elevated))
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), color(R.color.border_gray))
+                }
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
+                }
             }
-            item.addView(textView("${index + 1}. ${question.question}", 15f, R.color.text_white, Typeface.BOLD))
-            item.addView(detailLine("Why it matters", question.whyItMatters))
-            item.addView(detailLine("Useful answer or evidence", question.usefulEvidence))
-            item.addView(detailLine("Warning signs", question.warningSigns))
-            questionsContainer.addView(item)
-        }
-    }
 
-    private fun addClaims(parent: LinearLayout, claims: List<ClaimAssessment>) {
-        if (claims.isEmpty()) {
-            parent.addView(resultText("No claim-level review was returned."))
-            return
-        }
-        claims.forEach { claim ->
-            val item = resultItem()
-            item.addView(textView("${claim.status.uppercase()}: ${claim.claim}", 14f, R.color.text_white, Typeface.BOLD))
-            item.addView(detailLine("Finding", claim.explanation))
-            item.addView(detailLine("Related evidence", claim.evidence))
-            if (claim.trustedSource.isNotBlank()) item.addView(detailLine("Source", claim.trustedSource))
-            parent.addView(item)
-        }
-    }
-
-    private fun addEvidenceReviews(parent: LinearLayout, evidence: List<EvidenceAssessment>) {
-        if (evidence.isEmpty()) {
-            parent.addView(resultText("No evidence review was returned. Added files are not independently verified by this app."))
-            return
-        }
-        evidence.forEach { review ->
-            val item = resultItem()
-            item.addView(textView("${review.verificationState}: ${review.item}", 14f, R.color.text_white, Typeface.BOLD))
-            item.addView(detailLine("Relation to claim", review.relation))
-            item.addView(detailLine("Review", review.details))
-            if (review.trustedSource.isNotBlank()) item.addView(detailLine("Source", review.trustedSource))
-            parent.addView(item)
-        }
-    }
-
-    private fun addBulletList(parent: LinearLayout, values: List<String>, emptyText: String) {
-        val rows = if (values.isEmpty()) listOf(emptyText) else values
-        rows.forEach { value ->
-            parent.addView(textView("•  $value", 13f, R.color.muted_gray).apply {
-                setLineSpacing(dp(2).toFloat(), 1f)
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 5)
-            })
-        }
-    }
-
-    private fun renderEvidenceList() {
-        evidenceList.removeAllViews()
-        if (evidenceEntries.isEmpty()) {
-            evidenceList.addView(textView("No supporting evidence added yet.", 12f, R.color.muted_gray))
-            return
-        }
-        evidenceEntries.forEachIndexed { index, entry ->
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                background = getDrawable(R.drawable.bg_secondary_action)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, bottom = 8)
-            }
-            val header = LinearLayout(context).apply {
+            // Clickable Header Row: Question + Chevron Arrow
+            val headerRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
             }
-            val fileText = textView(entry.name, 13f, R.color.text_white, Typeface.BOLD).apply {
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
+
+            val questionText = TextView(context).apply {
+                text = "${index + 1}. \"${q.question}\""
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(color(R.color.text_white))
+                layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
             }
-            header.addView(fileText, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            val remove = ImageButton(context).apply {
-                setImageResource(R.drawable.ic_add)
-                rotation = 45f
-                setColorFilter(color(R.color.danger_coral))
-                background = null
-                contentDescription = "Remove ${entry.name}"
-                setOnClickListener {
-                    evidenceEntries.removeAt(index)
-                    renderEvidenceList()
+            headerRow.addView(questionText)
+
+            val chevron = TextView(context).apply {
+                text = "▼"
+                textSize = 11f
+                setTextColor(color(R.color.muted_gray))
+                setPadding(dp(8), 0, dp(4), 0)
+            }
+            headerRow.addView(chevron)
+            card.addView(headerRow)
+
+            // Expandable Content Container (Initially GONE)
+            val expandableContent = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                setPadding(0, dp(10), 0, dp(2))
+            }
+
+            // Expected Genuine Answer
+            val genuineRow = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(color(R.color.midnight_navy))
+                    cornerRadius = dp(6).toFloat()
+                }
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            }
+            genuineRow.addView(TextView(context).apply {
+                text = "✓ Expected Genuine Answer"
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(color(R.color.electric_green))
+            })
+            genuineRow.addView(TextView(context).apply {
+                text = q.expectedGenuineAnswer
+                textSize = 12f
+                setTextColor(color(R.color.text_white))
+                setPadding(0, dp(2), 0, 0)
+            })
+            expandableContent.addView(genuineRow)
+
+            // Red Flag Warning Signs
+            val redFlagRow = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(color(R.color.midnight_navy))
+                    cornerRadius = dp(6).toFloat()
+                }
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(6)
                 }
             }
-            header.addView(remove, LinearLayout.LayoutParams(dp(36), dp(36)))
-            row.addView(header)
-            row.addView(textView(entry.mimeType, 11f, R.color.muted_gray))
-            val relation = editText("How does this relate to a seller claim?", multiLine = false).apply {
-                setText(entry.relation)
-                setTextSize(12f)
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(44), top = 8)
-                setOnFocusChangeListener { _, hasFocus ->
-                    if (!hasFocus) entry.relation = text.toString().trim()
+            redFlagRow.addView(TextView(context).apply {
+                text = "⚠️ Red Flag / Misrepresentation"
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(color(R.color.danger_coral))
+            })
+            redFlagRow.addView(TextView(context).apply {
+                text = q.redFlag
+                textSize = 12f
+                setTextColor(color(R.color.text_white))
+                setPadding(0, dp(2), 0, 0)
+            })
+            expandableContent.addView(redFlagRow)
+
+            card.addView(expandableContent)
+
+            // Toggle Expand / Collapse on tap
+            headerRow.setOnClickListener {
+                if (expandableContent.visibility == View.VISIBLE) {
+                    expandableContent.visibility = View.GONE
+                    chevron.text = "▼"
+                    chevron.setTextColor(color(R.color.muted_gray))
+                } else {
+                    expandableContent.visibility = View.VISIBLE
+                    chevron.text = "▲"
+                    chevron.setTextColor(color(R.color.electric_green))
                 }
             }
-            row.addView(relation)
-            evidenceList.addView(row)
+
+            faqQuestionsContainer.addView(card)
         }
     }
 
-    private fun openCamera() {
+    private fun renderOfficialStandard(stage: VerificationStageData) {
+        if (stage.governingBody.isBlank()) {
+            officialStandardSection.visibility = View.GONE
+            return
+        }
+        officialStandardSection.visibility = View.VISIBLE
+        officialAuthorityText.text = "Authority: ${stage.governingBody}"
+        officialMarkText.text = "Required Mark: ${stage.requiredCertificateOrMark} (${if (stage.isMandatory) "Mandatory by Law" else "Voluntary / Artisanal"})"
+        officialPortalText.text = if (stage.officialVerificationUrl.isNotBlank()) "Portal / App: ${stage.officialVerificationUrl}" else ""
+    }
+
+    private fun handleSendChatMessage() {
+        val text = chatMessageInput.text.toString().trim()
+        val imageBitmap = chatPendingBitmap
+        val imageBase64 = chatPendingBase64
+
+        if (text.isEmpty() && imageBase64 == null) return
+        val sessionId = currentSessionId ?: return
+
+        val userItem = ChatMessageItem(
+            id = UUID.randomUUID().toString(),
+            isUser = true,
+            text = text.ifEmpty { "Uploaded supporting evidence" },
+            imageBitmap = imageBitmap
+        )
+        chatMessages.add(userItem)
+        renderChatMessage(userItem)
+
+        chatMessageInput.setText("")
+        clearChatAttachment()
+        scrollChatToBottom()
+
+        setChatLoading(true)
+
+        analysisService.sendChatMessage(
+            sessionId = sessionId,
+            message = text,
+            evidenceImageBase64 = imageBase64,
+            evidenceImageMime = "image/jpeg",
+            callback = { result ->
+                setChatLoading(false)
+
+                result.onSuccess { data ->
+                    val aiItem = ChatMessageItem(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        text = data.replyText,
+                        stageData = data.stage
+                    )
+                    chatMessages.add(aiItem)
+                    renderChatMessage(aiItem)
+                    scrollChatToBottom()
+                }.onFailure { err ->
+                    showChatError(err.message ?: "Message failed to send.")
+                }
+            }
+        )
+    }
+
+    private fun renderChatMessage(item: ChatMessageItem) {
+        val bubbleContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(6)
+            }
+            gravity = if (item.isUser) Gravity.END else Gravity.START
+        }
+
+        val bubbleCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                if (item.isUser) ViewGroup.LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT,
+                LayoutParams.WRAP_CONTENT
+            )
+            background = if (item.isUser) {
+                GradientDrawable().apply {
+                    setColor(color(R.color.input_navy))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), color(R.color.electric_green))
+                }
+            } else {
+                GradientDrawable().apply {
+                    setColor(color(R.color.card_navy))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), color(R.color.border_gray))
+                }
+            }
+        }
+
+        if (!item.isUser) {
+            bubbleCard.addView(TextView(context).apply {
+                text = "🛡️ Scamurai Guard"
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(color(R.color.electric_green))
+                setPadding(0, 0, 0, dp(4))
+            })
+        }
+
+        if (item.imageBitmap != null) {
+            bubbleCard.addView(ImageView(context).apply {
+                setImageBitmap(item.imageBitmap)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                layoutParams = LinearLayout.LayoutParams(dp(220), dp(150)).apply {
+                    bottomMargin = dp(8)
+                }
+                background = getDrawable(R.drawable.bg_image_placeholder)
+            })
+        }
+
+        bubbleCard.addView(TextView(context).apply {
+            text = formatText(item.text)
+            textSize = 13.5f
+            setTextColor(color(R.color.text_white))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+
+        // Embedded verdict if assessment reached
+        if (item.stageData?.overallStatus in listOf("VERIFIED", "SUSPICIOUS", "UNVERIFIED")) {
+            val status = item.stageData!!.overallStatus
+            val verdictColor = when (status) {
+                "VERIFIED" -> color(R.color.electric_green)
+                "SUSPICIOUS" -> color(R.color.warning_amber)
+                else -> color(R.color.info_lavender)
+            }
+            val verdictBox = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(color(R.color.midnight_navy))
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(2), verdictColor)
+                }
+                layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(8)
+                }
+            }
+            verdictBox.addView(TextView(context).apply {
+                text = "VERDICT: $status"
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(verdictColor)
+            })
+            bubbleCard.addView(verdictBox)
+        }
+
+        bubbleContainer.addView(bubbleCard)
+        chatMessagesList.addView(bubbleContainer)
+    }
+
+    private fun setChatLoading(isLoading: Boolean) {
+        chatRequestInFlight = isLoading
+        chatLoadingBar.visibility = if (isLoading) View.VISIBLE else View.GONE
+        chatLoadingText.visibility = if (isLoading) View.VISIBLE else View.GONE
+        chatSendBtn.isEnabled = !isLoading
+        chatSendBtn.alpha = if (isLoading) 0.55f else 1f
+        chatMessageInput.isEnabled = !isLoading
+
+        loadingStatusRunnable?.let(mainHandler::removeCallbacks)
+        loadingStatusRunnable = null
+        if (isLoading) {
+            chatLoadingText.text = "Checking your message…"
+            loadingStatusRunnable = Runnable {
+                if (chatRequestInFlight) {
+                    chatLoadingText.text = "Still checking… this can take a little longer."
+                }
+            }.also { mainHandler.postDelayed(it, 12_000) }
+        }
+    }
+
+    private fun showChatError(message: String) {
+        val errCard = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(color(R.color.card_navy))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), color(R.color.danger_coral))
+            }
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        }
+        errCard.addView(TextView(context).apply {
+            text = "⚠️ $message"
+            textSize = 12.5f
+            setTextColor(color(R.color.danger_coral))
+        })
+        chatMessagesList.addView(errCard)
+        scrollChatToBottom()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // CAMERA & GALLERY INTEGRATION
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    private fun launchCamera(requestCode: Int) {
         val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        val activity = context as? Activity ?: return
         try {
-            (context as Activity).startActivityForResult(intent, REQUEST_CAMERA)
+            activity.startActivityForResult(intent, requestCode)
         } catch (_: ActivityNotFoundException) {
-            showError("No camera application is available. You can choose an existing image instead.")
-        } catch (_: SecurityException) {
-            showError("Camera access was denied by the device. You can choose an existing image instead.")
-        }
-    }
-
-    private fun openImagePicker() {
-        val intent = if (Build.VERSION.SDK_INT >= 33) {
-            Intent(MediaStore.ACTION_PICK_IMAGES).apply { type = "image/*" }
-        } else {
-            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                type = "image/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
+            if (launchpadView.visibility == View.VISIBLE) {
+                launchpadErrorText.text = "No camera application found."
+                launchpadErrorText.visibility = View.VISIBLE
+            } else {
+                showChatError("No camera application found.")
             }
         }
-        try {
-            (context as Activity).startActivityForResult(intent, REQUEST_PRODUCT_IMAGE)
-        } catch (_: Exception) {
-            showError("The device image picker is unavailable. Try taking a photo instead.")
-        }
     }
 
-    private fun openEvidencePicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "application/pdf", "text/plain"))
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+    private fun launchGalleryPicker(requestCode: Int) {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
             addCategory(Intent.CATEGORY_OPENABLE)
         }
+        val activity = context as? Activity ?: return
         try {
-            (context as Activity).startActivityForResult(intent, REQUEST_EVIDENCE)
-        } catch (_: Exception) {
-            showError("The document picker is unavailable on this device.")
+            activity.startActivityForResult(intent, requestCode)
+        } catch (_: ActivityNotFoundException) {
+            if (launchpadView.visibility == View.VISIBLE) {
+                launchpadErrorText.text = "No gallery application found."
+                launchpadErrorText.visibility = View.VISIBLE
+            } else {
+                showChatError("No gallery application found.")
+            }
         }
     }
 
     fun handleActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (resultCode != Activity.RESULT_OK || data == null) return
+
         when (requestCode) {
-            REQUEST_CAMERA -> {
-                val bitmap = data.extras?.get("data") as? Bitmap
-                if (bitmap == null) {
-                    showError("The camera did not return a readable image. Try again or choose an existing image.")
-                } else {
-                    setProductBitmap(bitmap, "image/jpeg")
-                }
+            REQUEST_LAUNCHPAD_CAMERA -> {
+                val bitmap = data.extras?.get("data") as? Bitmap ?: return
+                setLaunchpadPhoto(bitmap)
             }
-            REQUEST_PRODUCT_IMAGE -> {
+            REQUEST_LAUNCHPAD_GALLERY -> {
                 val uri = data.data ?: return
-                try {
-                    val bitmap = decodeBitmap(uri)
-                    if (bitmap == null) throw IOException("unsupported image")
-                    setProductBitmap(bitmap, context.contentResolver.getType(uri) ?: "image/jpeg")
-                } catch (_: OutOfMemoryError) {
-                    showError("This image is too large to process. Choose a smaller image.")
-                } catch (_: Exception) {
-                    showError("This image could not be read. Choose another image format.")
-                }
+                loadBitmapFromUri(uri)?.let { setLaunchpadPhoto(it) }
             }
-            REQUEST_EVIDENCE -> addEvidenceFromResult(data)
-        }
-    }
-
-    @SuppressLint("WrongConstant")
-    private fun addEvidenceFromResult(data: Intent) {
-        val uris = mutableListOf<Uri>()
-        data.data?.let { uris += it }
-        val clipData: ClipData? = data.clipData
-        if (clipData != null) {
-            for (index in 0 until clipData.itemCount) uris += clipData.getItemAt(index).uri
-        }
-        uris.distinct().forEach { uri ->
-            if (evidenceEntries.any { it.uri == uri }) return@forEach
-            try {
-                val persistableFlags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                if (persistableFlags != 0) context.contentResolver.takePersistableUriPermission(uri, persistableFlags)
-            } catch (_: Exception) {
-                // Some providers do not offer persistable permissions; the current grant is enough.
+            REQUEST_CHAT_CAMERA -> {
+                val bitmap = data.extras?.get("data") as? Bitmap ?: return
+                setChatAttachment(bitmap)
             }
-            evidenceEntries += EvidenceEntry(
-                uri = uri,
-                name = displayName(uri),
-                mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream",
-                relation = ""
-            )
+            REQUEST_CHAT_GALLERY -> {
+                val uri = data.data ?: return
+                loadBitmapFromUri(uri)?.let { setChatAttachment(it) }
+            }
         }
-        renderEvidenceList()
     }
 
-    private fun setProductBitmap(bitmap: Bitmap, mimeType: String) {
-        productBitmap = bitmap
-        productImageMimeType = mimeType
-        productPreview.clearColorFilter()
-        productPreview.setImageBitmap(bitmap)
-        productPreview.contentDescription = "Selected product image"
-        imageStatus.text = "Image selected. Replace it any time before analysis."
-        imageStatus.setTextColor(color(R.color.electric_green))
-        takePhotoButton.text = "Retake photo"
-        chooseImageButton.text = getString(R.string.replace_image)
+    private fun setLaunchpadPhoto(bitmap: Bitmap) {
+        initialProductBitmap = bitmap
+        initialProductBase64 = encodeBitmap(bitmap)
+        launchpadPhotoPreview.setImageBitmap(bitmap)
+        launchpadPhotoStatus.text = "✓ Photo attached"
+        launchpadPhotoStatus.setTextColor(color(R.color.electric_green))
     }
 
-    private fun decodeBitmap(uri: Uri): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri).use { input -> BitmapFactory.decodeStream(input, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight) }
-        return context.contentResolver.openInputStream(uri).use { input -> BitmapFactory.decodeStream(input, null, options) }
+    private fun setChatAttachment(bitmap: Bitmap) {
+        chatPendingBitmap = bitmap
+        chatPendingBase64 = encodeBitmap(bitmap)
+        chatPreviewImage.setImageBitmap(bitmap)
+        chatPreviewBar.visibility = View.VISIBLE
     }
 
-    private fun sampleSize(width: Int, height: Int): Int {
-        var sample = 1
-        while (max(width / sample, height / sample) > MAX_IMAGE_DIMENSION) sample *= 2
-        return sample
+    private fun clearChatAttachment() {
+        chatPendingBitmap = null
+        chatPendingBase64 = null
+        chatPreviewImage.setImageDrawable(null)
+        chatPreviewBar.visibility = View.GONE
     }
 
-    private fun encodeBitmap(bitmap: Bitmap): String {
-        val scale = min(1f, MAX_IMAGE_DIMENSION.toFloat() / max(bitmap.width, bitmap.height).toFloat())
-        val uploadBitmap = if (scale < 1f) Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true) else bitmap
-        val output = ByteArrayOutputStream()
-        uploadBitmap.compress(Bitmap.CompressFormat.JPEG, 84, output)
-        if (uploadBitmap !== bitmap) uploadBitmap.recycle()
-        return Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-    }
-
-    private fun readUriAsBase64(uri: Uri): String? {
+    private fun loadBitmapFromUri(uri: Uri): Bitmap? {
         return try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                val output = ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                var total = 0
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count <= 0) break
-                    total += count
-                    if (total > MAX_EVIDENCE_BYTES) return null
-                    output.write(buffer, 0, count)
-                }
-                Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
-            }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun displayName(uri: Uri): String {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) return cursor.getString(index)
-            }
-        }
-        return uri.lastPathSegment ?: "Selected evidence"
-    }
-
-    private fun card(): LinearLayout = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        background = getDrawable(R.drawable.bg_checker_card)
-        setPadding(dp(18), dp(18), dp(18), dp(18))
-        layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-    }
-
-    private fun resultItem(): LinearLayout = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        background = getDrawable(R.drawable.bg_secondary_action)
-        setPadding(dp(12), dp(12), dp(12), dp(12))
-        layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
-    }
-
-    private fun sectionHeading(value: String): TextView = textView(value, 18f, R.color.text_white, Typeface.BOLD)
-
-    private fun fieldLabel(value: String): TextView = textView(value, 12f, R.color.accent_blue, Typeface.BOLD).apply {
-        letterSpacing = 0.04f
-    }
-
-    private fun resultLabel(value: String, top: Int = 8): TextView = textView(value, 11f, R.color.accent_blue, Typeface.BOLD).apply {
-        letterSpacing = 0.04f
-        layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = top)
-    }
-
-    private fun resultText(value: String): TextView = textView(value, 14f, R.color.text_white).apply {
-        setLineSpacing(dp(2).toFloat(), 1f)
-        layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 5)
-    }
-
-    private fun detailLine(label: String, value: String): TextView = textView("$label: $value", 12f, R.color.muted_gray).apply {
-        setLineSpacing(dp(2).toFloat(), 1f)
-        layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 7)
-    }
-
-    private fun editText(hint: String, multiLine: Boolean): EditText = EditText(context).apply {
-        this.hint = hint
-        setHintTextColor(color(R.color.muted_gray))
-        setTextColor(color(R.color.text_white))
-        textSize = 14f
-        background = getDrawable(R.drawable.bg_input)
-        setPadding(dp(14), dp(10), dp(14), dp(10))
-        inputType = if (multiLine) {
-            android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+    private fun encodeBitmap(bitmap: Bitmap): String {
+        val scale = min(1f, 1200f / max(bitmap.width, bitmap.height).toFloat())
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt(), (bitmap.height * scale).toInt(), true)
         } else {
-            android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            bitmap
         }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
-    private fun actionButton(label: String, iconRes: Int): Button = Button(context).apply {
-        text = label
-        isAllCaps = false
-        textSize = 13f
+    private fun scrollChatToBottom() {
+        chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun formatText(text: String): String {
+        return text.replace("**", "").replace("### ", "")
+    }
+
+    private fun fieldLabel(title: String): TextView = TextView(context).apply {
+        text = title
+        textSize = 11.5f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(color(R.color.text_white))
-        background = getDrawable(R.drawable.bg_secondary_action)
-        stateListAnimator = null
-        minHeight = dp(48)
-        setPadding(dp(8), 0, dp(8), 0)
-        val icon = getDrawable(iconRes)
-        icon?.setTint(color(R.color.accent_blue))
-        setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
-        compoundDrawablePadding = dp(7)
+        setTextColor(color(R.color.accent_blue))
+        letterSpacing = 0.04f
     }
 
-    private fun textView(value: String, size: Float, colorRes: Int, style: Int = Typeface.NORMAL): TextView = TextView(context).apply {
-        text = value
-        textSize = size
-        setTextColor(color(colorRes))
-        typeface = Typeface.create(Typeface.DEFAULT, style)
-        includeFontPadding = false
+    private fun space(h: Int): View = View(context).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dp(h))
     }
-
-    private fun statusText(status: AssessmentStatus): String = when (status) {
-        AssessmentStatus.VERIFIED -> "✓  VERIFIED"
-        AssessmentStatus.SUSPICIOUS -> "!  SUSPICIOUS"
-        AssessmentStatus.UNVERIFIED -> "?  UNVERIFIED"
-        AssessmentStatus.VERIFICATION_UNAVAILABLE -> "—  VERIFICATION UNAVAILABLE"
-    }
-
-    private fun statusTextColor(status: AssessmentStatus): Int = when (status) {
-        AssessmentStatus.VERIFIED -> color(R.color.dark_icon)
-        AssessmentStatus.SUSPICIOUS -> color(R.color.dark_icon)
-        AssessmentStatus.UNVERIFIED -> color(R.color.text_white)
-        AssessmentStatus.VERIFICATION_UNAVAILABLE -> color(R.color.text_white)
-    }
-
-    private fun statusBackground(status: AssessmentStatus): GradientDrawable {
-        val backgroundColor = when (status) {
-            AssessmentStatus.VERIFIED -> color(R.color.electric_green)
-            AssessmentStatus.SUSPICIOUS -> color(R.color.warning_amber)
-            AssessmentStatus.UNVERIFIED -> color(R.color.info_lavender)
-            AssessmentStatus.VERIFICATION_UNAVAILABLE -> color(R.color.border_gray)
-        }
-        return GradientDrawable().apply {
-            setColor(backgroundColor)
-            cornerRadius = dp(12).toFloat()
-        }
-    }
-
-    private fun space(height: Int): View = View(context).apply {
-        layoutParams = LinearLayout.LayoutParams(1, dp(height))
-    }
-
-    private fun marginParams(width: Int, height: Int, top: Int = 0, bottom: Int = 0, start: Int = 0, end: Int = 0): ViewGroup.MarginLayoutParams =
-        ViewGroup.MarginLayoutParams(width, height).apply {
-            topMargin = dp(top)
-            bottomMargin = dp(bottom)
-            marginStart = dp(start)
-            marginEnd = dp(end)
-        }
 
     private fun dp(value: Int): Int = (value * density).toInt()
-    private fun color(resource: Int): Int = resources.getColor(resource)
-    private fun getString(resource: Int): String = resources.getString(resource)
-    private fun getDrawable(resource: Int) = resources.getDrawable(resource, context.theme)
-
-    private data class EvidenceEntry(
-        val uri: Uri,
-        val name: String,
-        val mimeType: String,
-        var relation: String
-    )
-
-    private class CategoryAdapter(context: Context, private val values: List<String>) : ArrayAdapter<String>(context, android.R.layout.simple_spinner_item, values) {
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View = spinnerText(values[position], parent, false)
-        override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View = spinnerText(values[position], parent, true)
-
-        private fun spinnerText(value: String, parent: ViewGroup, dropdown: Boolean): TextView = TextView(context).apply {
-            text = value
-            textSize = 14f
-            setTextColor(resources.getColor(R.color.text_white))
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((14 * resources.displayMetrics.density).toInt(), 0, (14 * resources.displayMetrics.density).toInt(), 0)
-            if (dropdown) {
-                setBackgroundColor(resources.getColor(R.color.card_navy))
-                minHeight = (48 * resources.displayMetrics.density).toInt()
-            }
-        }
-    }
+    private fun color(resId: Int): Int = resources.getColor(resId)
+    private fun getDrawable(resId: Int) = resources.getDrawable(resId, context.theme)
 
     companion object {
-        private const val REQUEST_CAMERA = 2101
-        private const val REQUEST_PRODUCT_IMAGE = 2102
-        private const val REQUEST_EVIDENCE = 2103
-        private const val MAX_IMAGE_DIMENSION = 1600
-        private const val MAX_EVIDENCE_BYTES = 4 * 1024 * 1024
+        private const val REQUEST_LAUNCHPAD_CAMERA = 2101
+        private const val REQUEST_LAUNCHPAD_GALLERY = 2102
+        private const val REQUEST_CHAT_CAMERA = 2103
+        private const val REQUEST_CHAT_GALLERY = 2104
     }
 }

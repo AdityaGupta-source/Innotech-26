@@ -35,7 +35,11 @@ class Settings(BaseSettings):
 
     # ── AI ────────────────────────────────────────────────────────────────────
     gemini_api_key: str = Field("", alias="GEMINI_API_KEY")
-    gemini_model: str = Field("gemini-2.0-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field("gemini-3.5-flash", alias="GEMINI_MODEL")
+    gemini_fallback_models: str = Field(
+        "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite-preview,gemini-3.8-flash",
+        alias="GEMINI_FALLBACK_MODELS",
+    )
 
     model_config = SettingsConfigDict(
         env_file=(".env", ".env.local"),
@@ -56,6 +60,19 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
+
+    @property
+    def gemini_model_candidates(self) -> list[str]:
+        """Ordered list of Gemini models to try, starting with primary model then fallbacks."""
+        candidates: list[str] = []
+        if self.gemini_model and self.gemini_model.strip():
+            candidates.append(self.gemini_model.strip())
+        if self.gemini_fallback_models:
+            for m in self.gemini_fallback_models.split(","):
+                m = m.strip()
+                if m and m not in candidates:
+                    candidates.append(m)
+        return candidates or ["gemini-3.5-flash"]
 
     @property
     def async_database_url(self) -> str:

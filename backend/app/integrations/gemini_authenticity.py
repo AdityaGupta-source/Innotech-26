@@ -6,9 +6,11 @@ Handles:
 - Analysing uploaded evidence and producing an authenticity assessment
 """
 
+import asyncio
 import base64
 import binascii
 import json
+import logging
 import re
 from typing import Any
 
@@ -20,8 +22,10 @@ from app.schemas.authenticity import (
     VerifiedItem,
 )
 
+logger = logging.getLogger(__name__)
 
-def _get_model() -> Any:
+
+def _get_model(model_name: str | None = None) -> Any:
     """Create a Gemini model only when an analysis request is made."""
     if not settings.gemini_api_key:
         raise RuntimeError("Gemini analysis is not configured.")
@@ -31,8 +35,43 @@ def _get_model() -> Any:
     except ImportError as error:
         raise RuntimeError("The Gemini client dependency is not installed.") from error
 
-    genai.configure(api_key=settings.gemini_api_key)
-    return genai.GenerativeModel(settings.gemini_model)
+    genai.configure(api_key=settings.gemini_api_key, transport="rest")
+    return genai.GenerativeModel(model_name or settings.gemini_model)
+
+
+async def generate_content_with_fallback(contents: Any, timeout: float = 40.0) -> Any:
+    """
+    Generate content with an automatic multi-model fallback cascade.
+    If the primary model is throttled, rate-limited, or unavailable,
+    it automatically falls back to subsequent models in order.
+    """
+    candidates = settings.gemini_model_candidates
+    last_error: Exception | None = None
+
+    for model_name in candidates:
+        try:
+            try:
+                model = _get_model(model_name)
+            except TypeError:
+                model = _get_model()
+            if timeout:
+                return await asyncio.wait_for(
+                    model.generate_content_async(contents),
+                    timeout=timeout,
+                )
+            return await model.generate_content_async(contents)
+        except Exception as error:
+            logger.warning(
+                "Gemini model '%s' failed (%s: %s). Trying next fallback candidate...",
+                model_name,
+                type(error).__name__,
+                error,
+            )
+            last_error = error
+
+    raise RuntimeError(
+        f"All configured Gemini models failed ({candidates}). Last error: {last_error}"
+    ) from last_error
 
 
 def _extract_json(text: str) -> str:
@@ -60,6 +99,9 @@ Generate 4-6 specific, practical questions a buyer should ask the seller to veri
 of this product. For each question explain the expected honest answer, warning signs that suggest
 misrepresentation, and any further verification steps if needed.
 
+Use simple, friendly, everyday English. Keep sentences short and avoid legal or technical jargon
+unless you explain it in plain words.
+
 Respond ONLY with a valid JSON array. No prose, no markdown fences. Example format:
 [
   {{
@@ -82,7 +124,7 @@ async def generate_seller_questions(
         product_category=product_category or "Not specified",
         seller_claim=seller_claim or "No specific claims provided",
     )
-    response = await _get_model().generate_content_async(prompt)
+    response = await generate_content_with_fallback(prompt)
     raw = _extract_json(response.text)
     data = json.loads(raw)
     return [SellerQuestion(**item) for item in data]
@@ -100,7 +142,8 @@ Seller's claims: {seller_claim}
 Evidence provided by the seller (text extracted from uploaded documents/images):
 {evidence_text}
 
-Analyse the evidence carefully. Apply these rules strictly:
+Analyse the evidence carefully. Use simple, friendly, everyday English with short sentences. Avoid
+legal or technical jargon unless you explain it in plain words. Apply these rules strictly:
 - Do NOT invent certificate records or verification results that are not in the evidence.
 - A photograph alone cannot reliably prove authenticity.
 - A missing certificate does NOT automatically mean the product is fake.
@@ -173,7 +216,7 @@ async def analyse_authenticity(
         seller_claim=seller_claim or "No specific claims provided",
         evidence_text=evidence_block,
     )
-    response = await _get_model().generate_content_async(_build_model_contents(prompt, media_parts))
+    response = await generate_content_with_fallback(_build_model_contents(prompt, media_parts))
     raw = _extract_json(response.text)
     data = json.loads(raw)
 

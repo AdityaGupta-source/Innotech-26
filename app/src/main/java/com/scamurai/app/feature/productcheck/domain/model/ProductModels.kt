@@ -61,3 +61,35 @@ data class ProductAssessment(
 )
 
 class AnalysisException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+data class SellerInterrogationQuestion(
+    val question: String,
+    val expectedGenuineAnswer: String,
+    val redFlag: String
+)
+
+data class VerificationStageData(
+    val stageName: String,
+    val overallStatus: String,
+    val governingBody: String,
+    val requiredCertificateOrMark: String,
+    val isMandatory: Boolean,
+    val officialVerificationUrl: String,
+    val suggestedSellerQuestions: List<SellerInterrogationQuestion>,
+    val requestedEvidencePrompt: String?,
+    val redFlagsDetected: List<String>
+)
+
+data class ChatMessageItem(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val imageBitmap: android.graphics.Bitmap? = null,
+    val stageData: VerificationStageData? = null
+)
+
+data class ChatResponseData(
+    val sessionId: String,
+    val replyText: String,
+    val stage: VerificationStageData
+)

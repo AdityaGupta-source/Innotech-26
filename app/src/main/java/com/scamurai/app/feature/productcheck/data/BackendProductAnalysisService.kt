@@ -10,8 +10,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
 import java.net.URL
+import java.net.UnknownHostException
 
 /**
  * Calls only a configured secure backend. The backend, not this Android app, owns the Gemini key
@@ -39,6 +42,191 @@ class BackendProductAnalysisService : ProductAnalysisService {
             setName("scamurai-product-analysis")
             start()
         }
+    }
+
+    override fun startChat(
+        productImageBase64: String?,
+        productImageMime: String?,
+        productName: String,
+        sellerClaims: String,
+        callback: (Result<ChatResponseData>) -> Unit
+    ) {
+        Thread {
+            val result = runCatching {
+                val body = JSONObject().apply {
+                    put("product_name", productName)
+                    put("seller_claims", sellerClaims)
+                    if (productImageBase64 != null) {
+                        put("product_image_base64", productImageBase64)
+                        put("product_image_mime", productImageMime ?: "image/jpeg")
+                    }
+                }
+                val rawResponse = postJsonWithFallback("/authenticity/chat/start", body.toString())
+                parseChatResponse(rawResponse)
+            }.recoverCatching { error ->
+                if (error is AnalysisException) throw error
+                throw AnalysisException(
+                    "Service error: ${error.message ?: error.javaClass.simpleName}",
+                    error
+                )
+            }
+            mainHandler.post { callback(result) }
+        }.apply {
+            setName("scamurai-chat-start")
+            start()
+        }
+    }
+
+    override fun sendChatMessage(
+        sessionId: String,
+        message: String,
+        evidenceImageBase64: String?,
+        evidenceImageMime: String?,
+        callback: (Result<ChatResponseData>) -> Unit
+    ) {
+        Thread {
+            val result = runCatching {
+                val body = JSONObject().apply {
+                    put("message", message)
+                    if (evidenceImageBase64 != null) {
+                        put("evidence_image_base64", evidenceImageBase64)
+                        put("evidence_image_mime", evidenceImageMime ?: "image/jpeg")
+                    }
+                }
+                val rawResponse = postJsonWithFallback("/authenticity/chat/$sessionId/message", body.toString())
+                parseChatResponse(rawResponse)
+            }.recoverCatching { error ->
+                if (error is AnalysisException) throw error
+                throw AnalysisException(
+                    "Message error: ${error.message ?: error.javaClass.simpleName}",
+                    error
+                )
+            }
+            mainHandler.post { callback(result) }
+        }.apply {
+            setName("scamurai-chat-message")
+            start()
+        }
+    }
+
+    private fun getChatBaseUrls(): List<String> {
+        val configured = BuildConfig.AI_BACKEND_URL.trim()
+        if (configured.isNotBlank()) {
+            return listOf(configured.removeSuffix("/analyze").removeSuffix("/"))
+        }
+        return listOf(
+            "http://127.0.0.1:8000/api/v1",
+            "http://localhost:8000/api/v1",
+            "http://10.0.2.2:8000/api/v1"
+        )
+    }
+
+    private fun postJsonWithFallback(path: String, jsonBody: String): String {
+        var lastException: Exception? = null
+        for (baseUrl in getChatBaseUrls()) {
+            try {
+                return postJson("$baseUrl$path", jsonBody)
+            } catch (e: AnalysisException) {
+                // A valid HTTP response (including a server error) must not be replayed
+                // against another host. Replaying a POST can duplicate a chat message.
+                throw e
+            } catch (e: Exception) {
+                lastException = e
+                // Only try the next development address when this endpoint was not
+                // reachable. A read timeout means the server is processing the request;
+                // retrying it would make the user wait for multiple full timeouts.
+                if (!isEndpointUnavailable(e)) break
+            }
+        }
+
+        if (lastException != null && !isEndpointUnavailable(lastException!!)) {
+            throw AnalysisException(
+                "The backend took too long to respond. Please try again in a moment.",
+                lastException
+            )
+        }
+        throw AnalysisException(
+            "Could not connect to the verification backend. Check that it is running and try again.",
+            lastException
+        )
+    }
+
+    private fun isEndpointUnavailable(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is ConnectException || current is NoRouteToHostException || current is UnknownHostException) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
+    }
+
+    private fun postJson(endpoint: String, jsonBody: String): String {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 5_000
+            readTimeout = 50_000
+            doOutput = true
+            doInput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val responseBody = readResponse(connection, code)
+            if (code !in 200..299) {
+                throw AnalysisException("Verification service returned HTTP $code: $responseBody")
+            }
+            return responseBody
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun parseChatResponse(responseBody: String): ChatResponseData {
+        val json = JSONObject(responseBody)
+        val sessionId = json.optString("session_id")
+        val replyText = json.optString("reply_text")
+        val stageObj = json.optJSONObject("stage") ?: JSONObject()
+
+        val questionsList = mutableListOf<SellerInterrogationQuestion>()
+        val questionsArr = stageObj.optJSONArray("suggested_seller_questions")
+        if (questionsArr != null) {
+            for (i in 0 until questionsArr.length()) {
+                val q = questionsArr.optJSONObject(i) ?: continue
+                questionsList.add(
+                    SellerInterrogationQuestion(
+                        question = q.optString("question"),
+                        expectedGenuineAnswer = q.optString("expected_genuine_answer"),
+                        redFlag = q.optString("red_flag")
+                    )
+                )
+            }
+        }
+
+        val redFlagsList = mutableListOf<String>()
+        val redFlagsArr = stageObj.optJSONArray("red_flags_detected")
+        if (redFlagsArr != null) {
+            for (i in 0 until redFlagsArr.length()) {
+                redFlagsList.add(redFlagsArr.optString(i))
+            }
+        }
+
+        val stage = VerificationStageData(
+            stageName = stageObj.optString("stage_name", "VENDOR_INTERROGATION"),
+            overallStatus = stageObj.optString("overall_status", "INVESTIGATING"),
+            governingBody = stageObj.optString("governing_body", "Official Regulatory Authority"),
+            requiredCertificateOrMark = stageObj.optString("required_certificate_or_mark", "Standard Verification Mark"),
+            isMandatory = stageObj.optBoolean("is_mandatory", false),
+            officialVerificationUrl = stageObj.optString("official_verification_url"),
+            suggestedSellerQuestions = questionsList,
+            requestedEvidencePrompt = stageObj.optString("requested_evidence_prompt").takeIf { it.isNotBlank() },
+            redFlagsDetected = redFlagsList
+        )
+
+        return ChatResponseData(sessionId, replyText, stage)
     }
 
     private fun performRequest(request: ProductAnalysisRequest): ProductAssessment {
