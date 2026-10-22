@@ -1,0 +1,1 @@
+"""Scamurai backend application package."""
