@@ -215,6 +215,135 @@ class OfflineShieldRepository(private val context: Context) {
                 SafetyMarker("Goa Medical College Hospital", "Bambolim 24/7 Emergency & Trauma", 15.4600, 73.8560, "hospital"),
             ),
             versionHash = "v1.2-ga-20261022"
+        ),
+        DestinationRegion(
+            id = "uttar_pradesh_agra",
+            stateName = "Uttar Pradesh",
+            regionTitle = "Agra & Taj Mahal",
+            description = "Mughal architecture, UNESCO World Heritage monuments, and Agra stone-inlay craftsmanship.",
+            centerLatitude = 27.1751,
+            centerLongitude = 78.0421,
+            boundingBox = GeoBoundingBox(minLat = 27.10, maxLat = 27.25, minLon = 77.95, maxLon = 78.15),
+            supportedLanguages = listOf(
+                RegionalLanguage("hi", "Hindi (हिन्दी)", "हिन्दी", isPrimary = true),
+                RegionalLanguage("ur", "Urdu (اردو)", "اردو", isPrimary = false),
+                RegionalLanguage("en", "English", "English", isPrimary = false),
+            ),
+            emergencyContacts = listOf(
+                "Taj Mahal Tourist Police Post: +91 562 242 1204",
+                "UP Police Control: 112",
+                "Agra Cantt Railway Assistance: +91 562 242 1220",
+                "Women Safety Helpline: 1090",
+            ),
+            scamAdvisories = listOf(
+                "Marble Replica Scam: Soapstone/alabaster sold as pure Makrana marble with fake semi-precious inlay.",
+                "Fake ASI Entry Tickets: Only book tickets on the official Archaeological Survey of India (ASI) website.",
+                "High-Commission Emporium Touts: Auto and cab drivers take tourists to shops paying up to 50% commission.",
+                "Unauthorized Tour Guides: Always ask for the official Ministry of Tourism guide identity card.",
+            ),
+            markers = listOf(
+                SafetyMarker("Taj Mahal East Gate Police Post", "Taj East Gate entry. 24/7 tourist dispute booth", 27.1730, 78.0450, "police"),
+                SafetyMarker("Agra Fort Tourist Assistance Cell", "Main Amar Singh Gate, Agra Fort", 27.1795, 78.0211, "verified_desk"),
+                SafetyMarker("Agra Cantt Railway Tourist Desk", "Platform 1, Tourist Facilitation Counter", 27.1580, 77.9890, "police"),
+                SafetyMarker("SN Medical College & Hospital", "Emergency & Trauma Centre, Hospital Road", 27.1870, 78.0120, "hospital"),
+            ),
+            versionHash = "v1.0-ag-20261022"
+        ),
+        DestinationRegion(
+            id = "uttar_pradesh_varanasi",
+            stateName = "Uttar Pradesh",
+            regionTitle = "Varanasi & Ancient Ghats",
+            description = "Sacred ghats, Banarasi handloom weaving clusters, and Ganga Aarti pilgrimage corridor.",
+            centerLatitude = 25.3176,
+            centerLongitude = 82.9739,
+            boundingBox = GeoBoundingBox(minLat = 25.25, maxLat = 25.38, minLon = 82.92, maxLon = 83.05),
+            supportedLanguages = listOf(
+                RegionalLanguage("hi", "Hindi (हिन्दी)", "हिन्दी", isPrimary = true),
+                RegionalLanguage("bn", "Bengali (বাংলা)", "বাংলা", isPrimary = false),
+                RegionalLanguage("en", "English", "English", isPrimary = false),
+            ),
+            emergencyContacts = listOf(
+                "Varanasi Tourist Police (Dashashwamedh): +91 542 250 8077",
+                "Police Emergency: 112",
+                "Kashi Vishwanath Temple Helpdesk: 1800 180 5500",
+                "Ganga River Patrol: +91 542 227 5000",
+            ),
+            scamAdvisories = listOf(
+                "Boat Ride Overcharging: Insist on government-approved rate charts displayed at Dashashwamedh Ghat.",
+                "Synthetic Banarasi Silk Saree Scam: Synthetic polyester sold as pure Katan silk. Demand Silk Mark tag.",
+                "Cremation Ghat Photography 'Donations': Street touts demand fake wood donation fees at Manikarnika Ghat.",
+            ),
+            markers = listOf(
+                SafetyMarker("Dashashwamedh Tourist Police Booth", "Main Ghat entry, Dashashwamedh Road", 25.3080, 83.0105, "police"),
+                SafetyMarker("Godowlia Tourist Facilitation Post", "Godowlia Crossing, pedestrian corridor", 25.3100, 83.0060, "verified_desk"),
+                SafetyMarker("Varanasi Cantt Railway Tourist Cell", "Platform 1, 24/7 passenger assistance", 25.3280, 82.9860, "police"),
+                SafetyMarker("BHU Sir Sunderlal Hospital", "Banaras Hindu University, Trauma Centre", 25.2750, 82.9980, "hospital"),
+            ),
+            versionHash = "v1.0-vn-20261022"
+        ),
+        DestinationRegion(
+            id = "kerala_kochi",
+            stateName = "Kerala",
+            regionTitle = "Kochi & Kerala Backwaters",
+            description = "Colonial spice trade port, Chinese fishing nets, and backwater boat transit corridors.",
+            centerLatitude = 9.9312,
+            centerLongitude = 76.2673,
+            boundingBox = GeoBoundingBox(minLat = 9.85, maxLat = 10.05, minLon = 76.20, maxLon = 76.35),
+            supportedLanguages = listOf(
+                RegionalLanguage("ml", "Malayalam (മലയാളം)", "മലയാളം", isPrimary = true),
+                RegionalLanguage("en", "English", "English", isPrimary = false),
+                RegionalLanguage("hi", "Hindi (हिन्दी)", "हिन्दी", isPrimary = false),
+            ),
+            emergencyContacts = listOf(
+                "Kochi Tourist Police: +91 484 221 5400",
+                "Kerala Police Control: 112",
+                "Coastal Police Station: +91 484 221 7200",
+                "Kerala Tourism DTPC Help: +91 484 236 7334",
+            ),
+            scamAdvisories = listOf(
+                "Spurious Ayurvedic Spices Scam: Adulterated spices and unlicensed massage clinics; look for Olive Leaf accreditation.",
+                "Backwater Houseboat Middlemen: Unlicensed touts at jetty; verify official DTPC registration certificate on boat.",
+                "Unauthorized Kathakali Ticket Vendors: Purchase tickets directly at certified cultural centres in Fort Kochi.",
+            ),
+            markers = listOf(
+                SafetyMarker("Fort Kochi Tourist Police Post", "Vasco da Gama Square, Fort Kochi", 9.9670, 76.2440, "police"),
+                SafetyMarker("DTPC Information Counter", "Marine Drive Walkway, Ernakulam", 9.9800, 76.2750, "verified_desk"),
+                SafetyMarker("Ernakulam South Railway Police", "Station Road, Ernakulam Junction", 9.9690, 76.2890, "police"),
+                SafetyMarker("Ernakulam General Hospital", "Hospital Road, 24/7 Trauma Care", 9.9750, 76.2810, "hospital"),
+            ),
+            versionHash = "v1.0-kl-20261022"
+        ),
+        DestinationRegion(
+            id = "punjab_amritsar",
+            stateName = "Punjab",
+            regionTitle = "Amritsar & Golden Temple",
+            description = "Spiritual hub, historic Jallianwala Bagh, and Attari-Wagah border ceremonial corridor.",
+            centerLatitude = 31.6200,
+            centerLongitude = 74.8765,
+            boundingBox = GeoBoundingBox(minLat = 31.55, maxLat = 31.70, minLon = 74.80, maxLon = 74.95),
+            supportedLanguages = listOf(
+                RegionalLanguage("pa", "Punjabi (ਪੰਜਾਬੀ)", "ਪੰਜਾਬੀ", isPrimary = true),
+                RegionalLanguage("hi", "Hindi (हिन्दी)", "हिन्दी", isPrimary = false),
+                RegionalLanguage("en", "English", "English", isPrimary = false),
+            ),
+            emergencyContacts = listOf(
+                "Amritsar Tourist Police: +91 183 254 0000",
+                "Punjab Police Control: 112",
+                "Golden Temple Information Office: +91 183 255 3957",
+                "Women Helpline: 1091",
+            ),
+            scamAdvisories = listOf(
+                "Attari-Wagah Border Taxi Scam: Touts claim Wagah ceremony requires paid VIP tickets; seating is strictly free.",
+                "Synthetic Phulkari Dupattas: Factory prints sold as handmade Phulkari needlework. Look for artisan GI tag.",
+                "Unauthorized Luggage Lockers: Use only official SGPC cloak rooms at Golden Temple complexes.",
+            ),
+            markers = listOf(
+                SafetyMarker("Golden Temple Police Booth", "Heritage Street, Ghanta Ghar entry", 31.6210, 74.8770, "police"),
+                SafetyMarker("Jallianwala Bagh Tourist Desk", "Main heritage plaza entry", 31.6205, 74.8800, "verified_desk"),
+                SafetyMarker("Amritsar Junction Railway Police", "Platform 1, Tourist Assistance Cell", 31.6340, 74.8650, "police"),
+                SafetyMarker("Sri Guru Ram Das Hospital", "Mehta Road, 24/7 Emergency", 31.6420, 74.9020, "hospital"),
+            ),
+            versionHash = "v1.0-pb-20261022"
         )
     )
 
@@ -275,7 +404,7 @@ class OfflineShieldRepository(private val context: Context) {
     }
 
     fun isOfflineCapabilityEnabled(): Boolean {
-        return prefs.getBoolean(KEY_OFFLINE_ENABLED, false)
+        return prefs.getBoolean(KEY_OFFLINE_ENABLED, true)
     }
 
     fun setOfflineCapabilityEnabled(enabled: Boolean) {
@@ -286,11 +415,58 @@ class OfflineShieldRepository(private val context: Context) {
     }
 
     fun hasUserDecided(): Boolean {
-        return prefs.getBoolean(KEY_USER_DECIDED, false)
+        return prefs.getBoolean(KEY_USER_DECIDED, true)
     }
 
     fun getStoredRegion(): DestinationRegion? {
         val regionId = prefs.getString(KEY_ACTIVE_REGION_ID, null) ?: return null
+        if (regionId == "user_gps_current" || regionId == "user_custom_location") {
+            try {
+                val file = File(offlineDir, "region_$regionId.json")
+                if (file.exists()) {
+                    val json = JSONObject(file.readText())
+                    val lat = json.optDouble("lat", 28.6139)
+                    val lon = json.optDouble("lon", 77.2090)
+                    val isCustomLocation = regionId == "user_custom_location"
+                    return DestinationRegion(
+                        id = regionId,
+                        stateName = json.optString("state", if (isCustomLocation) "Custom location" else "My Current Location"),
+                        regionTitle = json.optString("title", if (isCustomLocation) "Selected location" else "My Location Area"),
+                        description = json.optString(
+                            "description",
+                            if (isCustomLocation) "Custom location selected manually." else "Live local radius centered on your GPS position."
+                        ),
+                        centerLatitude = lat,
+                        centerLongitude = lon,
+                        boundingBox = GeoBoundingBox(
+                            minLat = lat - 0.20,
+                            maxLat = lat + 0.20,
+                            minLon = lon - 0.20,
+                            maxLon = lon + 0.20
+                        ),
+                        supportedLanguages = listOf(
+                            RegionalLanguage("hi", "Hindi (हिन्दी)", "हिन्दी", isPrimary = true),
+                            RegionalLanguage("en", "English", "English", isPrimary = false)
+                        ),
+                        emergencyContacts = listOf("Emergency Police / Ambulance: 112", "National Tourist Helpline: 1363"),
+                        scamAdvisories = listOf(
+                            "Auto/Cab Meter Check: Ensure driver turns on digital meter before starting journey.",
+                            "UPI/QR Code Scam: Never enter your UPI PIN to receive money."
+                        ),
+                        markers = listOf(
+                            SafetyMarker(
+                                if (isCustomLocation) "Selected Location" else "My Current Position",
+                                if (isCustomLocation) "Chosen manually by the user" else "Detected via GPS / Network location",
+                                lat,
+                                lon,
+                                "police"
+                            )
+                        ),
+                        versionHash = json.optString("versionHash", if (isCustomLocation) "user-custom" else "user-gps")
+                    )
+                }
+            } catch (_: Exception) {}
+        }
         return allRegions.find { it.id == regionId } ?: defaultAllIndiaRegion
     }
 
@@ -302,6 +478,9 @@ class OfflineShieldRepository(private val context: Context) {
                 put("id", region.id)
                 put("state", region.stateName)
                 put("title", region.regionTitle)
+                put("description", region.description)
+                put("lat", region.centerLatitude)
+                put("lon", region.centerLongitude)
                 put("versionHash", region.versionHash)
                 put("contacts", JSONArray(region.emergencyContacts))
                 put("advisories", JSONArray(region.scamAdvisories))
@@ -310,12 +489,18 @@ class OfflineShieldRepository(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun isMapDownloaded(): Boolean {
-        return prefs.getBoolean(KEY_MAP_DOWNLOADED, false)
+    fun isMapDownloaded(regionId: String? = null): Boolean {
+        val targetId = regionId ?: getStoredRegion()?.id ?: "delhi_ncr"
+        return prefs.getBoolean(KEY_MAP_DOWNLOADED + "_" + targetId, false)
     }
 
     fun setMapDownloaded(downloaded: Boolean) {
-        prefs.edit().putBoolean(KEY_MAP_DOWNLOADED, downloaded).apply()
+        val targetId = getStoredRegion()?.id ?: "delhi_ncr"
+        setMapDownloaded(targetId, downloaded)
+    }
+
+    fun setMapDownloaded(regionId: String, downloaded: Boolean) {
+        prefs.edit().putBoolean(KEY_MAP_DOWNLOADED + "_" + regionId, downloaded).apply()
     }
 
     fun getLastSyncTimestamp(): Long {

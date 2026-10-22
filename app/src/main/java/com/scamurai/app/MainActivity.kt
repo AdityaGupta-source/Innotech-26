@@ -100,6 +100,15 @@ class MainActivity : Activity() {
                     isFocusable = true
                     setOnClickListener { showDestination(DESTINATION_PRODUCT) }
                 }
+                home.findViewById<View>(R.id.card_bill_check)?.apply {
+                    setOnClickListener { showDestination(DESTINATION_PRODUCT) }
+                }
+                home.findViewById<View>(R.id.card_mrp_check)?.apply {
+                    setOnClickListener { showDestination(DESTINATION_PRODUCT) }
+                }
+                home.findViewById<View>(R.id.card_auto_fare)?.apply {
+                    setOnClickListener { showDestination(DESTINATION_OFFLINE) }
+                }
                 screenContainer.addView(home)
             }
             DESTINATION_PRODUCT -> {
@@ -154,6 +163,16 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         offlineShield?.handleRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        offlineShield?.onParentResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        offlineShield?.onParentPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
