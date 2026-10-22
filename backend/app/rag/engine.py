@@ -297,6 +297,8 @@ Respond in JSON format with two keys:
 
         reply = parsed.get("reply_text")
         if not reply:
+            # If JSON parsing failed or reply_text is missing,
+            # use the raw response text as a fallback instead of a fixed string.
             reply = response.text
 
         meta = parsed.get("metadata", {})
