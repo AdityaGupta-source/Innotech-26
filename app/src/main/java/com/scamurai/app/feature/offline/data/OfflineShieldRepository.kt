@@ -455,11 +455,11 @@ class OfflineShieldRepository(private val context: Context) {
                         ),
                         markers = listOf(
                             SafetyMarker(
-                                if (isCustomLocation) "Selected Location" else "My Current Position",
-                                if (isCustomLocation) "Chosen manually by the user" else "Detected via GPS / Network location",
+                                if (isCustomLocation) "Selected location" else "You are here",
+                                if (isCustomLocation) "Chosen manually by you" else "Your detected GPS / network location",
                                 lat,
                                 lon,
-                                "police"
+                                if (isCustomLocation) "selected_location" else "current_location"
                             )
                         ),
                         versionHash = json.optString("versionHash", if (isCustomLocation) "user-custom" else "user-gps")

@@ -77,14 +77,16 @@ class OfflineMapManager(private val context: Context) {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             isTilesScaledToDpi = true
-            setUseDataConnection(true)
+            // This viewer is backed by the downloaded tile cache. Do not let a
+            // missing tile trigger a slow network request while the user is offline.
+            setUseDataConnection(false)
             minZoomLevel = 6.0
             maxZoomLevel = 19.0
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.ALWAYS)
         }
 
         val mapController = mapView.controller
-        mapController.setZoom(14.0)
+        mapController.setZoom(15.0)
         val centerPoint = GeoPoint(region.centerLatitude, region.centerLongitude)
         mapController.setCenter(centerPoint)
 
@@ -93,7 +95,11 @@ class OfflineMapManager(private val context: Context) {
                 position = GeoPoint(item.latitude, item.longitude)
                 title = item.title
                 snippet = item.description
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                val isCurrentLocation = item.type == "current_location"
+                setAnchor(
+                    Marker.ANCHOR_CENTER,
+                    if (isCurrentLocation) Marker.ANCHOR_CENTER else Marker.ANCHOR_BOTTOM
+                )
                 icon = makeMarkerIcon(item.type)
                 setOnMarkerClickListener { m, map ->
                     onMarkerClicked?.invoke(item)
@@ -297,6 +303,34 @@ class OfflineMapManager(private val context: Context) {
         val h = (46 * density).toInt()
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+
+        if (type == "current_location") {
+            val centerX = w / 2f
+            val centerY = h / 2f
+            val outerRadius = 13f * density
+            val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#2563EB")
+                style = Paint.Style.FILL
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f * density
+            }
+            val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            val centerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#2563EB")
+                style = Paint.Style.FILL
+            }
+            canvas.drawCircle(centerX, centerY, outerRadius, outerPaint)
+            canvas.drawCircle(centerX, centerY, outerRadius, borderPaint)
+            canvas.drawCircle(centerX, centerY, 6f * density, centerPaint)
+            canvas.drawCircle(centerX, centerY, 2.5f * density, centerDotPaint)
+            return BitmapDrawable(context.resources, bitmap)
+        }
 
         val pinColor = when (type) {
             "police" -> Color.parseColor("#2563EB")       // Royal Blue

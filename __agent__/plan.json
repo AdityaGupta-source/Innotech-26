@@ -2,22 +2,18 @@
   "schema_version": 1,
   "items": [
     {
-      "title": "Trace follow-up request handling and fallback response",
-      "status": "in-progress"
+      "title": "Inspect the translate feature and current language-swap implementation",
+      "status": "done"
     },
     {
-      "title": "Make follow-up answers question-aware and proof-aware",
-      "status": "pending"
+      "title": "Implement conversational two-language swap interaction",
+      "status": "done"
     },
     {
-      "title": "Add tests for contextual follow-up behavior",
-      "status": "pending"
-    },
-    {
-      "title": "Run backend and Android checks",
-      "status": "pending"
+      "title": "Run relevant checks and verify the changes",
+      "status": "done"
     }
   ],
-  "updated_at": "2026-10-21T21:23:53.265Z",
-  "session_id": "01a16044-ef57-72e8-8493-30c2b685449f"
+  "updated_at": "2026-10-22T20:15:57.451Z",
+  "session_id": "01a16533-3e81-76b1-9916-95b8d0849730"
 }
