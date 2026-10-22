@@ -289,7 +289,7 @@ Respond in JSON format with two keys:
             pass
 
     try:
-        response = await generate_content_with_fallback(parts, timeout=40.0)
+        response = await generate_content_with_fallback(parts, timeout=90.0)
         parsed = _extract_json_block(response.text)
 
         reply = parsed.get("reply_text")
@@ -432,7 +432,7 @@ Respond in JSON format with:
             pass
 
     try:
-        response = await generate_content_with_fallback(parts, timeout=40.0)
+        response = await generate_content_with_fallback(parts, timeout=90.0)
         parsed = _extract_json_block(response.text)
 
         reply = parsed.get("reply_text") or response.text
