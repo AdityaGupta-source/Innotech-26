@@ -57,21 +57,20 @@ def test_media_builder_limits_attachments_to_supported_types() -> None:
 def test_model_only_verified_result_is_downgraded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class FakeModel:
-        async def generate_content_async(self, _prompt: str) -> SimpleNamespace:
-            return SimpleNamespace(
-                text=json.dumps(
-                    {
-                        "overall_status": "verified",
-                        "ai_summary": "The label looks consistent.",
-                        "verified_items": [{"claim": "Brand", "finding": "The name is visible."}],
-                        "uncertain_items": [],
-                        "next_steps": "Ask for official verification.",
-                    }
-                )
+    async def fake_generate_once(*_args, **_kwargs) -> SimpleNamespace:
+        return SimpleNamespace(
+            text=json.dumps(
+                {
+                    "overall_status": "verified",
+                    "ai_summary": "The label looks consistent.",
+                    "verified_items": [{"claim": "Brand", "finding": "The name is visible."}],
+                    "uncertain_items": [],
+                    "next_steps": "Ask for official verification.",
+                }
             )
+        )
 
-    monkeypatch.setattr(gemini_authenticity, "_get_model", lambda: FakeModel())
+    monkeypatch.setattr(gemini_authenticity, "_generate_once", fake_generate_once)
 
     result = asyncio.run(
         gemini_authenticity.analyse_authenticity(

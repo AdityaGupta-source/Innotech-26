@@ -40,18 +40,6 @@ class ChatResponse(BaseModel):
     stage: VerificationStage
 
 
-def _get_gemini_model():
-    if not settings.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured in backend .env.")
-    try:
-        import google.generativeai as genai
-    except ImportError as exc:
-        raise RuntimeError("google.generativeai dependency is not installed.") from exc
-
-    genai.configure(api_key=settings.gemini_api_key, transport="rest")
-    return genai.GenerativeModel(settings.gemini_model)
-
-
 def _extract_json_block(text: str) -> dict:
     match = re.search(r"```(?:json)?\s*([\s\S]+?)```", text)
     if match:

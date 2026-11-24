@@ -4,9 +4,20 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
+import android.location.Location
+import android.location.LocationManager
 import android.net.Uri
+import android.provider.MediaStore
+import android.widget.ImageView
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.scamurai.app.feature.emergency.data.EvidencePhotos
+import java.io.File
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -54,10 +65,16 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
     private val evidenceInput = ui.input("Evidence you have (optional): photos, receipts, chat screenshots…")
     private var formError: String? = null
     private var lastReport: IncidentReport? = null
+    private var pendingCameraFile: File? = null
 
     init {
         addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         render()
+    }
+
+    /** Called when the SOS tab is shown again: refresh lists without losing a half-written report. */
+    fun onTabShown() {
+        if (step == Step.HOME) render()
     }
 
     private fun render() {
@@ -86,6 +103,12 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
                 layoutParams = ui.params(height = ui.dp(60), top = 14)
                 setOnClickListener { dial("112") }
             })
+        })
+
+        root.addView(ui.card().apply {
+            addView(ui.title("Tell someone where you are"))
+            addView(ui.body("Prepares a help message with your location. You choose who to send it to and press send yourself. Scamurai does not send it."))
+            addView(ui.button("Prepare help message").apply { setOnClickListener { shareHelpMessage() } })
         })
 
         root.addView(ui.card().apply {
@@ -181,7 +204,8 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
         reports.forEach { report ->
             addView(ui.divider())
             addView(ui.text("${report.reference} · ${report.title}", 14f, R.color.text_white, Typeface.BOLD).apply { layoutParams = ui.params(top = 10) })
-            addView(ui.body("${report.type} · ${formatDate(report.createdAt)}", top = 3))
+            val photos = if (report.photoPaths.isNotEmpty()) " · ${report.photoPaths.size} photo(s)" else ""
+            addView(ui.body("${report.type} · ${formatDate(report.createdAt)}$photos", top = 3))
             val row = ui.row()
             row.addView(ui.button("Share").apply { layoutParams = ui.weighted(); setOnClickListener { share(report) } })
             row.addView(ui.button("Delete").apply {
@@ -198,7 +222,12 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
     // ── Form → Review → Done ────────────────────────────────────────────────────
 
     private fun renderForm() {
-        root.addView(backLink("Cancel") { step = Step.HOME; formError = null; render() })
+        root.addView(backLink("Cancel") {
+            EvidencePhotos.clearDraft(activity)
+            clearForm()
+            step = Step.HOME
+            render()
+        })
         root.addView(ui.text("Incident details", 24f, R.color.text_white, Typeface.BOLD).apply { layoutParams = ui.params(top = 10) })
         root.addView(ui.banner("DEMO ONLY — nothing you enter here is sent anywhere. It stays on this phone.", R.color.warning_amber))
         root.addView(ui.card().apply {
@@ -210,6 +239,15 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
             addView(ui.label("What happened")); addView(descriptionInput.detach())
             addView(ui.label("People involved")); addView(peopleInput.detach())
             addView(ui.label("Evidence")); addView(evidenceInput.detach())
+            addView(ui.label("Photos (optional)"))
+            addView(ui.body("Up to ${EvidencePhotos.MAX_PHOTOS} photos. They stay on this phone and are only shared if you share the report.", top = 4).apply { textSize = 12f })
+            addView(photoStrip(removable = true))
+            if (EvidencePhotos.draftPhotos(activity).size < EvidencePhotos.MAX_PHOTOS) {
+                val photoRow = ui.row()
+                photoRow.addView(ui.button("Take photo").apply { layoutParams = ui.weighted(); setOnClickListener { takePhoto() } })
+                photoRow.addView(ui.button("Choose photo").apply { layoutParams = ui.weighted(start = 8); setOnClickListener { choosePhoto() } })
+                addView(photoRow)
+            }
             addView(ui.body("Only add what is needed. Do not enter passport, bank or card numbers.", top = 10).apply { textSize = 12f })
             formError?.let { addView(ui.banner(it, R.color.danger_coral)) }
             addView(ui.button("Review report", primary = true).apply {
@@ -257,6 +295,10 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
                 addView(ui.label(label, top = if (index == 0) 0 else 14))
                 addView(ui.body(value, R.color.text_white, top = 4))
             }
+            if (EvidencePhotos.draftPhotos(activity).isNotEmpty()) {
+                addView(ui.label("Photos"))
+                addView(photoStrip(removable = false))
+            }
         })
         val confirm = CheckBox(activity).apply {
             text = "I understand this is a demonstration. It will NOT be sent to the police and is NOT an FIR."
@@ -273,7 +315,8 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
                     Toast.makeText(activity, "Tick the box to confirm you understand this is a demo.", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
-                val saved = draft(IncidentStore.newDemoReference())
+                val reference = IncidentStore.newDemoReference()
+                val saved = draft(reference).copy(photoPaths = EvidencePhotos.commitDraft(activity, reference))
                 store.add(saved)
                 lastReport = saved
                 clearForm()
@@ -354,8 +397,18 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
     }
 
     private fun share(report: IncidentReport) {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
+        val uris = report.photoPaths.mapNotNull { path ->
+            runCatching { FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", File(path)) }.getOrNull()
+        }
+        val intent = if (uris.isEmpty()) {
+            Intent(Intent.ACTION_SEND).apply { type = "text/plain" }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }.apply {
             putExtra(Intent.EXTRA_SUBJECT, "Incident report ${report.reference} (demo copy)")
             putExtra(Intent.EXTRA_TEXT, report.asText())
         }
@@ -364,5 +417,140 @@ class EmergencyView(private val activity: Activity) : FrameLayout(activity) {
         } catch (_: Exception) {
             Toast.makeText(activity, "No app is available to share with.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    // ── Photos ──────────────────────────────────────────────────────────────────
+
+    private fun photoStrip(removable: Boolean): View {
+        val strip = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = ui.params(top = 8)
+        }
+        EvidencePhotos.draftPhotos(activity).forEach { file ->
+            val cell = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ui.dp(60), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = ui.dp(8) }
+            }
+            cell.addView(ImageView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(ui.dp(60), ui.dp(60))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageBitmap(thumbnail(file))
+                contentDescription = "Evidence photo"
+            })
+            if (removable) {
+                cell.addView(ui.text("Remove", 11f, R.color.danger_coral, Typeface.BOLD).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, ui.dp(4), 0, ui.dp(4))
+                    layoutParams = ui.params()
+                    setOnClickListener { file.delete(); render() }
+                })
+            }
+            strip.addView(cell)
+        }
+        return strip
+    }
+
+    private fun thumbnail(file: File): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 240 || bounds.outHeight / sample > 240) sample *= 2
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    private fun takePhoto() {
+        val file = EvidencePhotos.newDraftFile(activity)
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            pendingCameraFile = file
+            activity.startActivityForResult(intent, REQUEST_EVIDENCE_CAMERA)
+        } catch (_: Exception) {
+            pendingCameraFile = null
+            Toast.makeText(activity, "No camera app is available.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun choosePhoto() {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        try {
+            activity.startActivityForResult(intent, REQUEST_EVIDENCE_GALLERY)
+        } catch (_: Exception) {
+            Toast.makeText(activity, "No photo picker is available.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun handleActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        when (requestCode) {
+            REQUEST_EVIDENCE_CAMERA -> {
+                val file = pendingCameraFile
+                pendingCameraFile = null
+                if (resultCode != Activity.RESULT_OK || file == null || !file.exists() || file.length() == 0L) {
+                    file?.delete()
+                    return
+                }
+            }
+            REQUEST_EVIDENCE_GALLERY -> {
+                if (resultCode != Activity.RESULT_OK) return
+                val uri = data?.data ?: return
+                if (!EvidencePhotos.importToDraft(activity, uri)) {
+                    Toast.makeText(activity, "That photo could not be added.", Toast.LENGTH_LONG).show()
+                }
+            }
+            else -> return
+        }
+        if (step == Step.FORM) render()
+    }
+
+    // ── Help message ────────────────────────────────────────────────────────────
+
+    private fun lastKnownLocation(): Location? {
+        val fine = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return null
+        val manager = activity.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        return runCatching {
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+                .mapNotNull { manager.getLastKnownLocation(it) }
+                .maxByOrNull { it.time }
+        }.getOrNull()
+    }
+
+    private fun shareHelpMessage() {
+        val location = lastKnownLocation()
+        val text = buildString {
+            appendLine("I need help.")
+            if (location != null) {
+                val ageMinutes = (System.currentTimeMillis() - location.time) / 60_000
+                appendLine("My last known location: https://maps.google.com/?q=${location.latitude},${location.longitude}")
+                appendLine("(accurate to about ${location.accuracy.toInt()} m, from ${if (ageMinutes < 1) "just now" else "$ageMinutes min ago"})")
+            } else {
+                appendLine("I could not get my location. I am near: ")
+            }
+            append("Please call me. If you cannot reach me, call 112 (India emergency).")
+        }
+        if (location == null) {
+            Toast.makeText(activity, "Location not available. Add where you are before sending. Allow location in Offline Shield to include it next time.", Toast.LENGTH_LONG).show()
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try {
+            activity.startActivity(Intent.createChooser(intent, "Send help message with"))
+        } catch (_: Exception) {
+            Toast.makeText(activity, "No messaging app is available.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    companion object {
+        const val REQUEST_EVIDENCE_CAMERA = 4201
+        const val REQUEST_EVIDENCE_GALLERY = 4202
     }
 }

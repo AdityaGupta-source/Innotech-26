@@ -365,6 +365,17 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     // SAVED TRIP (from AI Trip Planner)
     // ─────────────────────────────────────────────────────────────────────────────
 
+    /** Called when the tab is shown: pick up a region or trip saved by the Trip Planner. */
+    fun onTabShown() {
+        val stored = repository.getStoredRegion()
+        if (stored != null && (stored.id != activeRegion.id || stored.versionHash != activeRegion.versionHash)) {
+            activeRegion = stored
+            render()
+        } else {
+            refreshSavedTrip()
+        }
+    }
+
     fun refreshSavedTrip() {
         savedTripContainer.removeAllViews()
         val trip = TripStore(context).load() ?: return

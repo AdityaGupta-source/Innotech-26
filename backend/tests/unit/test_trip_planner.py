@@ -101,7 +101,7 @@ def test_rejects_invalid_days() -> None:
 
 
 def test_model_response_parsing_with_fenced_json(monkeypatch) -> None:
-    async def fake_generate(_prompt, timeout=0):
+    async def fake_generate(_prompt, **_kwargs):
         return SimpleNamespace(text='```json\n{"summary": "x", "stays": []}\n```')
 
     import app.integrations.gemini_authenticity as gemini

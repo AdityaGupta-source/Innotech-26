@@ -123,6 +123,25 @@ data class SavedTrip(
     val savedAt: Long,
 ) {
     val selected: List<Recommendation> get() = plan.recommendations.filter { it.id in selectedIds }
+
+    /** Plain-text summary for sharing with a trusted contact via the system share sheet. */
+    fun asShareText(): String = buildString {
+        appendLine("My trip: ${plan.destination} (${plan.days} day(s), ${plan.travellers} people)")
+        plan.startDate?.let { appendLine("Starting: $it") }
+        if (selected.isNotEmpty()) {
+            appendLine()
+            appendLine("Places I plan to use:")
+            selected.forEach { appendLine("• ${it.name}") }
+        }
+        appendLine()
+        appendLine("Itinerary:")
+        plan.itinerary.forEach { day ->
+            appendLine("Day ${day.day}${day.date?.let { " ($it)" } ?: ""}: ${day.title}")
+            day.items.forEach { appendLine("   ${it.timeSlot} ${it.title}".trimEnd()) }
+        }
+        appendLine()
+        append("Shared from Scamurai so you know where I am. In an emergency in India, call 112.")
+    }
 }
 
 internal fun JSONArray?.objects(): List<JSONObject> =

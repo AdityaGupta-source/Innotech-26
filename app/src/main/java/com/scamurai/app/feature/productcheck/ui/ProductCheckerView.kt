@@ -29,6 +29,11 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.scamurai.app.R
+import android.widget.Toast
+import com.scamurai.app.core.ui.Ui
+import com.scamurai.app.feature.productcheck.data.SavedProductReport
+import com.scamurai.app.feature.productcheck.data.SavedReportStore
+import com.scamurai.app.feature.productcheck.data.SavedTurn
 import com.scamurai.app.feature.productcheck.domain.ProductAnalysisService
 import com.scamurai.app.feature.productcheck.domain.model.*
 import java.io.ByteArrayOutputStream
@@ -66,6 +71,10 @@ class ProductCheckerView(
 
     // Chat fields
     private var currentSessionId: String? = null
+    private var currentProductName = ""
+    private var currentSellerClaims = ""
+    private val reportStore = SavedReportStore(context)
+    private val savedReportsContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val chatMessages = mutableListOf<ChatMessageItem>()
 
     private lateinit var chatHeaderTitle: TextView
@@ -320,6 +329,7 @@ class ProductCheckerView(
             setOnClickListener { handleStartCheck() }
         }
         content.addView(launchpadStartBtn)
+        content.addView(savedReportsContainer)
 
         scroll.addView(content)
         return scroll
@@ -368,6 +378,18 @@ class ProductCheckerView(
             }
         }
         header.addView(chatHeaderTitle)
+        header.addView(TextView(context).apply {
+            text = "Save"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.dark_icon))
+            background = SavedReportViews.saveChipBackground(Ui(context))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Save this check for offline viewing"
+            setOnClickListener { saveCurrentReport() }
+        })
         root.addView(header)
 
         // Scrollable Chat area containing FAQ Questions Accordion + Official Standard + Chat Messages
@@ -612,6 +634,36 @@ class ProductCheckerView(
         launchpadErrorText.visibility = View.GONE
         launchpadStartBtn.isEnabled = true
         setChatLoading(false)
+        refreshSavedReports()
+    }
+
+    private fun refreshSavedReports() {
+        savedReportsContainer.removeAllViews()
+        SavedReportViews.buildList(context, reportStore) { refreshSavedReports() }?.let { savedReportsContainer.addView(it) }
+    }
+
+    private fun saveCurrentReport() {
+        val sessionId = currentSessionId
+        if (sessionId == null || chatMessages.isEmpty()) {
+            Toast.makeText(context, "Start a check before saving it.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val stage = chatMessages.lastOrNull { it.stageData != null }?.stageData
+        reportStore.save(
+            SavedProductReport(
+                id = sessionId,
+                productName = currentProductName,
+                sellerClaims = currentSellerClaims,
+                savedAt = System.currentTimeMillis(),
+                overallStatus = stage?.overallStatus ?: "UNVERIFIED",
+                governingBody = stage?.governingBody.orEmpty(),
+                requiredMark = stage?.requiredCertificateOrMark.orEmpty(),
+                verificationUrl = stage?.officialVerificationUrl.orEmpty(),
+                redFlags = chatMessages.mapNotNull { it.stageData }.flatMap { it.redFlagsDetected }.distinct(),
+                transcript = chatMessages.map { SavedTurn(it.isUser, it.text) },
+            )
+        )
+        Toast.makeText(context, "Saved. You can open it offline from the Check tab.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showChatScreen(productTitle: String) {
@@ -637,6 +689,8 @@ class ProductCheckerView(
 
         // Clear existing chat state
         currentSessionId = null
+        currentProductName = productName
+        currentSellerClaims = sellerClaims
         chatMessages.clear()
         chatMessagesList.removeAllViews()
         faqQuestionsContainer.removeAllViews()

@@ -14,6 +14,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.scamurai.app.feature.emergency.ui.EmergencyView
+import com.scamurai.app.feature.home.HomeView
+import com.scamurai.app.feature.profile.ui.ProfileView
 import com.scamurai.app.feature.offline.ui.OfflineShieldView
 import com.scamurai.app.feature.productcheck.data.BackendProductAnalysisService
 import com.scamurai.app.feature.productcheck.ui.ProductCheckerView
@@ -27,6 +29,8 @@ class MainActivity : Activity() {
     private var offlineShield: OfflineShieldView? = null
     private var tripPlanner: TripPlannerView? = null
     private var emergency: EmergencyView? = null
+    private var home: HomeView? = null
+    private var profile: ProfileView? = null
     private var selectedDestination = DESTINATION_HOME
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,6 +39,7 @@ class MainActivity : Activity() {
         screenContainer = findViewById(R.id.screen_container)
         bottomNavigation = findViewById(R.id.bottom_navigation)
         createBottomNavigation()
+        if (savedInstanceState == null) com.scamurai.app.core.network.BackendHttp.warmUp()
         showDestination(savedInstanceState?.getInt(KEY_DESTINATION, DESTINATION_HOME) ?: DESTINATION_HOME)
     }
 
@@ -85,7 +90,7 @@ class MainActivity : Activity() {
     }
 
     private fun showDestination(destination: Int) {
-        if (destination !in DESTINATION_HOME..DESTINATION_SOS) return
+        if (destination !in DESTINATION_HOME..DESTINATION_PROFILE) return
         val previousDestination = selectedDestination
         if (previousDestination == DESTINATION_OFFLINE && destination != DESTINATION_OFFLINE) {
             offlineShield?.onParentPause()
@@ -104,22 +109,23 @@ class MainActivity : Activity() {
         screenContainer.removeAllViews()
         when (destination) {
             DESTINATION_HOME -> {
-                val home = LayoutInflater.from(this).inflate(R.layout.home_content, screenContainer, false)
-                home.findViewById<TextView>(R.id.home_scan_button)?.apply {
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener { showDestination(DESTINATION_PRODUCT) }
+                if (home == null) {
+                    home = HomeView(
+                        this,
+                        openCheck = { showDestination(DESTINATION_PRODUCT) },
+                        openTrip = { showDestination(DESTINATION_TRIP) },
+                        openOffline = { showDestination(DESTINATION_OFFLINE) },
+                        openSos = { showDestination(DESTINATION_SOS) },
+                        openProfile = { showDestination(DESTINATION_PROFILE) },
+                    )
                 }
-                home.findViewById<View>(R.id.card_bill_check)?.apply {
-                    setOnClickListener { showDestination(DESTINATION_PRODUCT) }
-                }
-                home.findViewById<View>(R.id.card_mrp_check)?.apply {
-                    setOnClickListener { showDestination(DESTINATION_PRODUCT) }
-                }
-                home.findViewById<View>(R.id.card_auto_fare)?.apply {
-                    setOnClickListener { showDestination(DESTINATION_OFFLINE) }
-                }
-                screenContainer.addView(home)
+                home?.onTabShown()
+                screenContainer.addView(home, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            DESTINATION_PROFILE -> {
+                if (profile == null) profile = ProfileView(this, onBack = { showDestination(DESTINATION_HOME) })
+                profile?.onTabShown()
+                screenContainer.addView(profile, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
             DESTINATION_PRODUCT -> {
                 if (productChecker == null) {
@@ -133,7 +139,7 @@ class MainActivity : Activity() {
                         onOpenEmergency = { showDestination(DESTINATION_SOS) }
                     }
                 }
-                offlineShield?.refreshSavedTrip()
+                offlineShield?.onTabShown()
                 screenContainer.addView(offlineShield, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 offlineShield?.onParentResume()
             }
@@ -144,41 +150,18 @@ class MainActivity : Activity() {
                 screenContainer.addView(tripPlanner, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
             DESTINATION_SOS -> {
-                // Recreate so offline police data and saved reports are always current.
-                emergency = EmergencyView(this)
+                if (emergency == null) emergency = EmergencyView(this)
                 screenContainer.addView(emergency, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                emergency?.onTabShown()
             }
         }
-    }
-
-    private fun createPlaceholder(titleRes: Int): View = ScrollView(this).apply {
-        setBackgroundColor(getColor(R.color.midnight_navy))
-        isFillViewport = true
-        addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(32), dp(32), dp(32), dp(32))
-            addView(TextView(context).apply {
-                text = getString(titleRes)
-                textSize = 28f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(getColor(R.color.text_white))
-                gravity = Gravity.CENTER
-            })
-            addView(TextView(context).apply {
-                text = getString(R.string.section_not_implemented)
-                textSize = 15f
-                setTextColor(getColor(R.color.muted_gray))
-                gravity = Gravity.CENTER
-                setPadding(0, dp(12), 0, 0)
-            })
-        }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         productChecker?.handleActivityResult(requestCode, resultCode, data)
         tripPlanner?.handleActivityResult(requestCode, resultCode, data)
+        emergency?.handleActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(
@@ -205,6 +188,16 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    @Deprecated("Activity back handling for API 23+ without AndroidX")
+    override fun onBackPressed() {
+        if (selectedDestination != DESTINATION_HOME) {
+            showDestination(DESTINATION_HOME)
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(KEY_DESTINATION, selectedDestination)
         super.onSaveInstanceState(outState)
@@ -222,5 +215,6 @@ class MainActivity : Activity() {
         private const val DESTINATION_TRIP = 2
         private const val DESTINATION_OFFLINE = 3
         private const val DESTINATION_SOS = 4
+        private const val DESTINATION_PROFILE = 5 // opened from the home screen, not the bottom bar
     }
 }

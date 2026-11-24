@@ -22,6 +22,7 @@ import com.scamurai.app.core.ui.Ui
 import com.scamurai.app.feature.trip.data.Recommendation
 import com.scamurai.app.feature.trip.data.SavedTrip
 import com.scamurai.app.feature.trip.data.TripDocument
+import com.scamurai.app.feature.trip.data.TripOfflinePack
 import com.scamurai.app.feature.trip.data.TripPlan
 import com.scamurai.app.feature.trip.data.TripPlannerService
 import com.scamurai.app.feature.trip.data.TripRequest
@@ -43,6 +44,9 @@ class TripPlannerView(
 ) : FrameLayout(activity) {
     private val ui = Ui(activity)
     private val store = TripStore(activity)
+    private val pack = TripOfflinePack(activity)
+    private var packRunning = false
+    private var packStatusView: TextView? = null
     private val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(ui.dp(18), ui.dp(22), ui.dp(18), ui.dp(32))
@@ -105,6 +109,15 @@ class TripPlannerView(
         addView(ui.title("${trip.plan.destination} · ${trip.plan.days} day(s)").apply { layoutParams = ui.params(top = 6) })
         val saved = SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(trip.savedAt))
         addView(ui.body("${trip.selected.size} selected place(s), ${trip.documents.size} booking document(s). Saved $saved. Available offline."))
+        store.packStatus?.let { status ->
+            addView(ui.body(status, if (packRunning) R.color.accent_blue else R.color.text_white, top = 10).apply {
+                packStatusView = this
+            })
+        }
+        if (!packRunning) {
+            addView(ui.button("Download offline map & language again").apply { setOnClickListener { preparePack(trip) } })
+        }
+        addView(ui.button("Share trip with someone I trust").apply { setOnClickListener { shareTrip(trip) } })
         val actions = ui.row()
         actions.addView(ui.button("Open in Offline Shield", primary = true).apply {
             layoutParams = ui.weighted()
@@ -114,6 +127,7 @@ class TripPlannerView(
             layoutParams = ui.weighted(0.6f, start = 8)
             setOnClickListener {
                 store.clear()
+                packStatusView = null
                 render()
             }
         })
@@ -246,6 +260,7 @@ class TripPlannerView(
             addView(ui.body("Source: ${plan.dataSource}", top = 8).apply { textSize = 11.5f })
         })
         root.addView(budgetCard(plan))
+        scamAlertsCard(plan.destination)?.let { root.addView(it) }
         listOf(
             "stay" to "Where to stay",
             "food" to "Where to eat",
@@ -353,13 +368,14 @@ class TripPlannerView(
 
     private fun finalizeCard(plan: TripPlan): View = ui.card().apply {
         addView(ui.title("Finalize trip"))
-        addView(ui.body("Saves the itinerary, your selected places and booking documents to Offline Shield so you can see them without internet."))
+        addView(ui.body("Saves the itinerary, your selected places and booking documents to Offline Shield, then downloads the offline map and local language for ${plan.destination}. Use Wi-Fi if you can — maps can be large."))
         addView(ui.button("Finalize & save offline", primary = true).apply {
             layoutParams = ui.params(height = ui.dp(52), top = 14)
             setOnClickListener {
-                store.save(SavedTrip(plan, selectedIds.toSet(), documents.toList(), System.currentTimeMillis()))
+                val saved = SavedTrip(plan, selectedIds.toSet(), documents.toList(), System.currentTimeMillis())
+                store.save(saved)
                 Toast.makeText(activity, "Trip saved to Offline Shield", Toast.LENGTH_SHORT).show()
-                render()
+                preparePack(saved)
                 scroll.post { scroll.smoothScrollTo(0, 0) }
             }
         })
@@ -370,6 +386,51 @@ class TripPlannerView(
                 render()
             }
         })
+    }
+
+    private fun scamAlertsCard(destination: String): View? {
+        val advisories = pack.scamAdvisories(destination)
+        if (advisories.isEmpty()) return null
+        return ui.card().apply {
+            addView(ui.title("Scams to watch for"))
+            addView(ui.body("Common tricks reported to tourists around $destination. They are also saved in Offline Shield."))
+            advisories.forEach { addView(ui.body("⚠  $it", R.color.text_white, top = 8)) }
+        }
+    }
+
+    // ── Offline pack ────────────────────────────────────────────────────────────
+
+    private fun preparePack(trip: SavedTrip) {
+        if (packRunning) return
+        packRunning = true
+        store.packStatus = "Preparing the offline pack…"
+        render()
+        pack.prepare(
+            trip.plan.destination,
+            onStatus = { status ->
+                store.packStatus = status
+                // Update only the status line; re-rendering the whole screen per tile is wasteful.
+                packStatusView?.text = status
+            },
+            onDone = { _, status ->
+                packRunning = false
+                store.packStatus = status
+                render()
+            },
+        )
+    }
+
+    private fun shareTrip(trip: SavedTrip) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "My trip to ${trip.plan.destination}")
+            putExtra(Intent.EXTRA_TEXT, trip.asShareText())
+        }
+        try {
+            activity.startActivity(Intent.createChooser(intent, "Share trip"))
+        } catch (_: Exception) {
+            Toast.makeText(activity, "No app is available to share with.", Toast.LENGTH_LONG).show()
+        }
     }
 
     // ── Intents ─────────────────────────────────────────────────────────────────

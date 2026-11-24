@@ -17,6 +17,8 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import quote_plus
 
+from pydantic import BaseModel
+
 from app.schemas.trip import (
     BudgetLine,
     ItineraryDay,
@@ -356,6 +358,56 @@ def _template_recommendations(request: TripPlanRequest) -> list[Recommendation]:
     ]
 
 
+# ── Structured output schema (Gemini JSON mode) ────────────────────────────────
+
+
+class _Stay(BaseModel):
+    name: str
+    description: str
+    price_per_room_per_night: float | None
+
+
+class _Food(BaseModel):
+    name: str
+    description: str
+    price_for_two: float | None
+
+
+class _Attraction(BaseModel):
+    name: str
+    description: str
+    entry_fee_per_person: float | None
+
+
+class _Transport(BaseModel):
+    name: str
+    description: str
+    typical_cost: float | None
+
+
+class _Item(BaseModel):
+    time_slot: str
+    title: str
+    details: str
+    estimated_cost: float | None
+
+
+class _Day(BaseModel):
+    day: int
+    title: str
+    items: list[_Item]
+
+
+class _ModelPlan(BaseModel):
+    summary: str
+    stays: list[_Stay]
+    food: list[_Food]
+    attractions: list[_Attraction]
+    transport: list[_Transport]
+    itinerary: list[_Day]
+    alternatives: list[str]
+
+
 # ── Public entry point ─────────────────────────────────────────────────────────
 
 
@@ -363,7 +415,8 @@ async def _ask_model(prompt: str) -> dict:
     from app.integrations.gemini_authenticity import _extract_json, generate_content_with_fallback
 
     response = await asyncio.wait_for(
-        generate_content_with_fallback(prompt, timeout=60.0), timeout=110.0
+        generate_content_with_fallback(prompt, timeout=60.0, response_schema=_ModelPlan),
+        timeout=110.0,
     )
     data = json.loads(_extract_json(response.text))
     if not isinstance(data, dict):

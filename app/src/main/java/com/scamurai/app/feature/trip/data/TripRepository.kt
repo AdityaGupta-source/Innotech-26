@@ -59,10 +59,16 @@ class TripStore(context: Context) {
     }
 
     fun clear() {
-        prefs.edit().remove(KEY_TRIP).apply()
+        prefs.edit().remove(KEY_TRIP).remove(KEY_PACK_STATUS).apply()
     }
+
+    /** Last status line from preparing the offline pack (map + language) for the saved trip. */
+    var packStatus: String?
+        get() = prefs.getString(KEY_PACK_STATUS, null)
+        set(value) = prefs.edit().putString(KEY_PACK_STATUS, value).apply()
 
     private companion object {
         const val KEY_TRIP = "finalized_trip"
+        const val KEY_PACK_STATUS = "offline_pack_status"
     }
 }
