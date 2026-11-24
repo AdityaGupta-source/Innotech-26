@@ -4,13 +4,12 @@ Provides multi-turn conversational verification, grounded in official Indian reg
 """
 
 import uuid
-from typing import Dict, List, Optional
-from fastapi import APIRouter, HTTPException, status
+
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from app.rag.engine import (
     ChatMessage,
-    ChatResponse,
     VerificationStage,
     continue_authenticity_chat,
     start_authenticity_chat,
@@ -20,20 +19,20 @@ router = APIRouter(prefix="/authenticity/chat", tags=["authenticity-chat"])
 
 # In-memory session history store (backed by session ID)
 # For production/scale, persist in PostgreSQL session tables
-_ACTIVE_CHAT_SESSIONS: Dict[str, List[ChatMessage]] = {}
+_ACTIVE_CHAT_SESSIONS: dict[str, list[ChatMessage]] = {}
 
 
 class StartChatRequest(BaseModel):
-    product_name: Optional[str] = Field(default="", description="Name or brief description of the product")
-    seller_claims: Optional[str] = Field(default="", description="What the seller claims about the product")
-    product_image_base64: Optional[str] = Field(default=None, description="Base64 encoded photo of the product")
-    product_image_mime: Optional[str] = Field(default="image/jpeg", description="MIME type of product photo")
+    product_name: str | None = Field(default="", description="Name or brief description of the product")
+    seller_claims: str | None = Field(default="", description="What the seller claims about the product")
+    product_image_base64: str | None = Field(default=None, description="Base64 encoded photo of the product")
+    product_image_mime: str | None = Field(default="image/jpeg", description="MIME type of product photo")
 
 
 class SendMessageRequest(BaseModel):
     message: str = Field(description="User message or response to seller question")
-    evidence_image_base64: Optional[str] = Field(default=None, description="Base64 encoded certificate/tag/receipt photo")
-    evidence_image_mime: Optional[str] = Field(default="image/jpeg", description="MIME type of uploaded evidence")
+    evidence_image_base64: str | None = Field(default=None, description="Base64 encoded certificate/tag/receipt photo")
+    evidence_image_mime: str | None = Field(default="image/jpeg", description="MIME type of uploaded evidence")
 
 
 class AuthenticityChatResponse(BaseModel):

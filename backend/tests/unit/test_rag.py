@@ -2,7 +2,6 @@
 Unit tests for RAG knowledge base retrieval and authenticity chat routes.
 """
 
-from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 

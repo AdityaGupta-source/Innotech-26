@@ -637,6 +637,9 @@ class ProductCheckerView(
         refreshSavedReports()
     }
 
+    /** Called when the tab is shown so the saved-checks list reflects changes made elsewhere. */
+    fun onTabShown() = refreshSavedReports()
+
     private fun refreshSavedReports() {
         savedReportsContainer.removeAllViews()
         SavedReportViews.buildList(context, reportStore) { refreshSavedReports() }?.let { savedReportsContainer.addView(it) }

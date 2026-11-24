@@ -131,6 +131,7 @@ class MainActivity : Activity() {
                 if (productChecker == null) {
                     productChecker = ProductCheckerView(this, BackendProductAnalysisService())
                 }
+                productChecker?.onTabShown()
                 screenContainer.addView(productChecker, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
             DESTINATION_OFFLINE -> {
@@ -147,6 +148,7 @@ class MainActivity : Activity() {
                 if (tripPlanner == null) {
                     tripPlanner = TripPlannerView(this, onOpenOfflineShield = { showDestination(DESTINATION_OFFLINE) })
                 }
+                tripPlanner?.onTabShown()
                 screenContainer.addView(tripPlanner, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
             DESTINATION_SOS -> {

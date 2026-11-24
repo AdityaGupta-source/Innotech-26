@@ -68,6 +68,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
 
     private val rootLayout = LinearLayout(context)
     private val savedTripContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val savedChecksContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     var onOpenEmergency: (() -> Unit)? = null
     private var activeRegion: DestinationRegion = repository.getStoredRegion() ?: repository.allRegions.first()
     private val downloadedModelCodes = mutableSetOf<String>()
@@ -336,6 +337,9 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         (savedTripContainer.parent as? ViewGroup)?.removeView(savedTripContainer)
         rootLayout.addView(savedTripContainer)
         refreshSavedTrip()
+        (savedChecksContainer.parent as? ViewGroup)?.removeView(savedChecksContainer)
+        rootLayout.addView(savedChecksContainer)
+        refreshSavedChecks()
 
         // STEP 2: Location and Destination Region Card
         rootLayout.addView(buildLocationCard())
@@ -370,9 +374,25 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         val stored = repository.getStoredRegion()
         if (stored != null && (stored.id != activeRegion.id || stored.versionHash != activeRegion.versionHash)) {
             activeRegion = stored
-            render()
-        } else {
-            refreshSavedTrip()
+            selectedMarker = null
+            stored.supportedLanguages.find { it.isPrimary }?.let { translationTargetLang = it.code }
+        }
+        refreshSavedTrip()
+        refreshSavedChecks()
+        // Language packs may have been downloaded by the Trip Planner; re-read them, then re-render.
+        loadDownloadedModels()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // SAVED PRODUCT CHECKS (from Product Authenticity Checker)
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    private fun refreshSavedChecks() {
+        savedChecksContainer.removeAllViews()
+        val store = com.scamurai.app.feature.productcheck.data.SavedReportStore(context)
+        com.scamurai.app.feature.productcheck.ui.SavedReportViews.buildList(context, store) { refreshSavedChecks() }?.let {
+            savedChecksContainer.addView(it)
+            savedChecksContainer.addView(space(14))
         }
     }
 

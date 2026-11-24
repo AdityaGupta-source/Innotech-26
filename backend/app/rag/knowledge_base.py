@@ -5,7 +5,6 @@ Prevents LLM hallucination by grounding checks strictly on official regulatory f
 """
 
 from dataclasses import dataclass
-from typing import List, Optional
 
 
 @dataclass(frozen=True)
@@ -17,9 +16,9 @@ class RegulatoryStandard:
     is_certificate_mandatory: bool
     official_verification_method: str
     verification_portal_or_app: str
-    key_authentication_features: List[str]
-    seller_interrogation_questions: List[dict]
-    red_flags: List[str]
+    key_authentication_features: list[str]
+    seller_interrogation_questions: list[dict]
+    red_flags: list[str]
     consumer_rights_note: str
 
 

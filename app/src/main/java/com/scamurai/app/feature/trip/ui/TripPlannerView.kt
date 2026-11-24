@@ -80,6 +80,11 @@ class TripPlannerView(
         render()
     }
 
+    /** Called when the tab is shown: pick up changes made elsewhere (e.g. data deleted in Profile). */
+    fun onTabShown() {
+        if (!loading) render()
+    }
+
     private fun render() {
         root.removeAllViews()
         root.addView(header())
