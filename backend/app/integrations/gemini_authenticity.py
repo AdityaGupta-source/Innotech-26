@@ -54,12 +54,16 @@ async def generate_content_with_fallback(contents: Any, timeout: float = 40.0) -
                 model = _get_model(model_name)
             except TypeError:
                 model = _get_model()
+            # With transport="rest" the SDK's generate_content_async returns a plain response
+            # object, which cannot be awaited and made every candidate fail. Run the
+            # synchronous REST call in a worker thread instead.
+            if hasattr(model, "generate_content"):
+                call = asyncio.to_thread(model.generate_content, contents)
+            else:
+                call = model.generate_content_async(contents)
             if timeout:
-                return await asyncio.wait_for(
-                    model.generate_content_async(contents),
-                    timeout=timeout,
-                )
-            return await model.generate_content_async(contents)
+                return await asyncio.wait_for(call, timeout=timeout)
+            return await call
         except Exception as error:
             logger.warning(
                 "Gemini model '%s' failed (%s: %s). Trying next fallback candidate...",

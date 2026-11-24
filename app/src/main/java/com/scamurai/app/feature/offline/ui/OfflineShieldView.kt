@@ -22,6 +22,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -43,6 +47,9 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.scamurai.app.R
 import com.scamurai.app.feature.offline.data.*
+import com.scamurai.app.feature.trip.data.SavedTrip
+import com.scamurai.app.feature.trip.data.TripStore
+import com.scamurai.app.feature.trip.data.formatRupees
 import android.view.MotionEvent
 import android.widget.HorizontalScrollView
 import com.scamurai.app.feature.offline.data.SafetyMarker
@@ -60,6 +67,8 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val rootLayout = LinearLayout(context)
+    private val savedTripContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    var onOpenEmergency: (() -> Unit)? = null
     private var activeRegion: DestinationRegion = repository.getStoredRegion() ?: repository.allRegions.first()
     private val downloadedModelCodes = mutableSetOf<String>()
 
@@ -77,6 +86,14 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     private var translationSourceLang = "en"
     private var translationTargetLang = "mr"
     private val conversationTurns = mutableListOf<ConversationTurn>()
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isListening = false
+    private var voiceInputButton: TextView? = null
+    private var pendingVoiceInput: EditText? = null
+    private var pendingVoiceSourceLanguage = "en"
+    private var pendingVoiceTranslation: (() -> Unit)? = null
 
     private data class ConversationTurn(
         val sourceLanguage: String,
@@ -98,11 +115,205 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         isClickable = false
         isFocusable = false
 
+        initTTS()
+        initSTT()
+
         rootLayout.orientation = LinearLayout.VERTICAL
         addView(rootLayout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         loadDownloadedModels()
         render()
+    }
+
+    private fun initTTS() {
+        if (tts != null) return
+        ttsReady = false
+        tts = TextToSpeech(context.applicationContext) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (!ttsReady) {
+                tts = null
+            }
+        }
+    }
+
+    private fun initSTT() {
+        if (speechRecognizer != null || !SpeechRecognizer.isRecognitionAvailable(context)) return
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
+    }
+
+    private fun speakText(text: String, languageCode: String) {
+        val spokenText = text.trim()
+        if (spokenText.isBlank()) return
+
+        if (tts == null) initTTS()
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            Toast.makeText(context, "Voice output is still loading. Please try again in a moment.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val locale = Locale(languageCode)
+        val languageStatus = engine.isLanguageAvailable(locale)
+        if (languageStatus == TextToSpeech.LANG_MISSING_DATA ||
+            languageStatus == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            Toast.makeText(
+                context,
+                "Voice output for ${languageName(languageCode)} is not installed on this device.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val setLanguageStatus = engine.setLanguage(locale)
+        if (setLanguageStatus == TextToSpeech.LANG_MISSING_DATA ||
+            setLanguageStatus == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            Toast.makeText(
+                context,
+                "Voice output for ${languageName(languageCode)} is not supported on this device.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        engine.setSpeechRate(0.95f)
+        engine.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "scamurai_translation_${SystemClock.uptimeMillis()}")
+    }
+
+    private fun requestSpeechInput(
+        input: EditText,
+        sourceLanguage: String,
+        onRecognized: () -> Unit,
+    ) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            val activity = context as? Activity
+            if (activity == null) {
+                Toast.makeText(context, "Microphone permission is required for voice input.", Toast.LENGTH_LONG).show()
+                return
+            }
+            pendingVoiceInput = input
+            pendingVoiceSourceLanguage = sourceLanguage
+            pendingVoiceTranslation = onRecognized
+            ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                REQUEST_CODE_RECORD_AUDIO
+            )
+            return
+        }
+
+        startSpeechRecognition(input, sourceLanguage, onRecognized)
+    }
+
+    private fun startSpeechRecognition(
+        input: EditText,
+        sourceLanguage: String,
+        onRecognized: () -> Unit,
+    ) {
+        initSTT()
+        val recognizer = speechRecognizer
+        if (recognizer == null) {
+            Toast.makeText(context, "Voice input is not available on this device.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (isListening) {
+            stopVoiceInput()
+            Toast.makeText(context, "Voice input stopped.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val recognitionIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale(sourceLanguage).toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak in ${languageName(sourceLanguage)}")
+        }
+
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+
+            override fun onError(error: Int) {
+                if (!isListening) return
+                isListening = false
+                updateVoiceInputButtonState()
+                val message = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH -> "I couldn't understand that. Please try again."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required for voice input."
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Voice input is busy. Please try again."
+                    else -> "Voice input was unavailable. Please try again."
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+
+            override fun onResults(results: Bundle?) {
+                if (!isListening) return
+                isListening = false
+                updateVoiceInputButtonState()
+                val spokenText = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                if (spokenText.isBlank()) {
+                    Toast.makeText(context, "I couldn't understand that. Please try again.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+
+                input.setText(spokenText)
+                input.setSelection(input.text.length)
+                mainHandler.post { onRecognized() }
+            }
+
+        })
+
+        isListening = true
+        updateVoiceInputButtonState()
+        try {
+            recognizer.startListening(recognitionIntent)
+        } catch (_: Exception) {
+            isListening = false
+            updateVoiceInputButtonState()
+            Toast.makeText(context, "Voice input could not be started on this device.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopVoiceInput() {
+        speechRecognizer?.cancel()
+        isListening = false
+        updateVoiceInputButtonState()
+    }
+
+    private fun updateVoiceInputButtonState() {
+        val button = voiceInputButton ?: return
+        button.text = if (isListening) "⏹️\nListening…" else "🎙️\nTap to speak"
+        button.textSize = if (isListening) 12f else 11.5f
+        button.typeface = Typeface.DEFAULT_BOLD
+        button.setTextColor(color(if (isListening) R.color.dark_icon else R.color.text_white))
+        button.background = GradientDrawable().apply {
+            setColor(if (isListening) color(R.color.electric_green) else color(R.color.surface_elevated))
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), if (isListening) color(R.color.electric_green) else color(R.color.border_gray))
+        }
+        button.contentDescription = if (isListening) "Stop listening" else "Start voice input"
+    }
+
+    fun shutdownVoiceServices() {
+        stopVoiceInput()
+        pendingVoiceInput = null
+        pendingVoiceTranslation = null
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
+        ttsReady = false
     }
 
     private fun loadDownloadedModels() {
@@ -120,6 +331,11 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         // Full offline suite is directly available
         rootLayout.addView(buildStatusBadgeCard())
         rootLayout.addView(space(14))
+
+        // Trip finalized in the Trip Planner (stored on-device)
+        (savedTripContainer.parent as? ViewGroup)?.removeView(savedTripContainer)
+        rootLayout.addView(savedTripContainer)
+        refreshSavedTrip()
 
         // STEP 2: Location and Destination Region Card
         rootLayout.addView(buildLocationCard())
@@ -142,7 +358,98 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         // Emergency Assistance & Demo Incident Report
         rootLayout.addView(buildEmergencyCard())
         rootLayout.addView(space(14))
-        rootLayout.addView(buildIncidentReportCard())
+        rootLayout.addView(buildReportLinkCard())
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // SAVED TRIP (from AI Trip Planner)
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    fun refreshSavedTrip() {
+        savedTripContainer.removeAllViews()
+        val trip = TripStore(context).load() ?: return
+        savedTripContainer.addView(buildSavedTripCard(trip))
+        savedTripContainer.addView(space(14))
+    }
+
+    private fun buildSavedTripCard(trip: SavedTrip): View = card().apply {
+        val plan = trip.plan
+        addView(textView("YOUR TRIP · SAVED OFFLINE", 11f, R.color.electric_green, Typeface.BOLD))
+        addView(textView("${plan.destination} · ${plan.days} day(s)", 18f, R.color.text_white, Typeface.BOLD).apply {
+            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
+        })
+        val saved = SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(trip.savedAt))
+        addView(textView(
+            "Budget ${formatRupees(plan.totalBudget)} · saved $saved. Prices shown were estimates when saved and may have changed.",
+            12f, R.color.muted_gray,
+        ).apply {
+            setLineSpacing(dp(2).toFloat(), 1f)
+            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
+        })
+        if (trip.selected.isNotEmpty()) {
+            addView(textView("Selected places", 13f, R.color.text_white, Typeface.BOLD).apply {
+                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 12)
+            })
+            trip.selected.forEach { rec ->
+                addView(textView("•  ${rec.name}", 13f, R.color.text_white).apply {
+                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 5)
+                })
+            }
+        }
+        val itineraryBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            plan.itinerary.forEach { day ->
+                addView(textView("Day ${day.day}${day.date?.let { " · $it" } ?: ""}: ${day.title}", 13f, R.color.electric_green, Typeface.BOLD).apply {
+                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
+                })
+                day.items.forEach { item ->
+                    addView(textView("${item.timeSlot}  ${item.title}", 12.5f, R.color.text_white).apply {
+                        layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 4)
+                    })
+                }
+            }
+        }
+        addView(actionButton("Show itinerary", R.drawable.ic_trip).apply {
+            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(46), top = 12)
+            setOnClickListener {
+                val show = itineraryBox.visibility != View.VISIBLE
+                itineraryBox.visibility = if (show) View.VISIBLE else View.GONE
+                text = if (show) "Hide itinerary" else "Show itinerary"
+            }
+        })
+        addView(itineraryBox)
+        trip.documents.forEach { doc ->
+            addView(actionButton("Open ${doc.name}", R.drawable.ic_image).apply {
+                layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(46), top = 8)
+                setOnClickListener {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(doc.uri)).apply {
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "This document can no longer be opened. It may have been moved or deleted.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            })
+        }
+    }
+
+    private fun buildReportLinkCard(): View = card().apply {
+        addView(textView("Prepare an incident report", 18f, R.color.text_white, Typeface.BOLD))
+        addView(textView(
+            "Helplines, nearby police and a demo-only incident report are in the SOS tab. All of it works offline.",
+            13f,
+            R.color.muted_gray,
+        ).apply {
+            setLineSpacing(dp(2).toFloat(), 1f)
+            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 7)
+        })
+        addView(actionButton("Open SOS & report", R.drawable.ic_sos).apply {
+            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(48), top = 14)
+            setOnClickListener { onOpenEmergency?.invoke() }
+        })
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -628,11 +935,29 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     }
 
     fun handleRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (requestCode == REQUEST_CODE_LOCATION) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                requestLocationAndDetectRegion()
-            } else {
-                Toast.makeText(context, "Location permission denied. You can still use the stored destination pack.", Toast.LENGTH_LONG).show()
+        when (requestCode) {
+            REQUEST_CODE_LOCATION -> {
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    requestLocationAndDetectRegion()
+                } else {
+                    Toast.makeText(context, "Location permission denied. You can still use the stored destination pack.", Toast.LENGTH_LONG).show()
+                }
+            }
+
+            REQUEST_CODE_RECORD_AUDIO -> {
+                val voiceInput = pendingVoiceInput
+                val translateVoiceInput = pendingVoiceTranslation
+                pendingVoiceInput = null
+                pendingVoiceTranslation = null
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED && voiceInput != null) {
+                    startSpeechRecognition(
+                        voiceInput,
+                        pendingVoiceSourceLanguage,
+                        translateVoiceInput ?: {}
+                    )
+                } else {
+                    Toast.makeText(context, "Microphone permission denied. You can still type your message.", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -1447,6 +1772,8 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
         }
 
+        var submitTranslation: (() -> Unit)? = null
+
         swapArrow.setOnClickListener {
             val previousSource = translationSourceLang
             translationSourceLang = translationTargetLang
@@ -1466,7 +1793,43 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
                 Toast.LENGTH_SHORT
             ).show()
         }
-        addView(input)
+
+        val inputRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
+        }
+        input.layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        inputRow.addView(input)
+
+        val micButton = TextView(context).apply {
+            text = "🎙️\nTap to speak"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            setTextColor(color(R.color.text_white))
+            background = GradientDrawable().apply {
+                setColor(color(R.color.surface_elevated))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), color(R.color.electric_green))
+            }
+            contentDescription = "Speak message"
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(dp(70), dp(90)).apply {
+                marginStart = dp(8)
+            }
+            setOnClickListener {
+                requestSpeechInput(input, translationSourceLang) {
+                    submitTranslation?.invoke()
+                }
+            }
+        }
+        voiceInputButton = micButton
+        updateVoiceInputButtonState()
+        inputRow.addView(micButton)
+        addView(inputRow)
 
         // Quick sample phrases
         val sampleScroll = android.widget.HorizontalScrollView(context).apply {
@@ -1572,6 +1935,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
                 }
             )
         }
+        submitTranslation = { translateBtn.performClick() }
         addView(translateBtn)
     }
 
@@ -1656,54 +2020,6 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(48), top = 14)
             setOnClickListener { openEmergencyDialer() }
         })
-    }
-
-    private fun buildIncidentReportCard(): View {
-        val card = card()
-        card.addView(textView("Prepare an incident report", 18f, R.color.text_white, Typeface.BOLD))
-        card.addView(textView(
-            "Demo workflow only. This prepares a local review copy and never submits a real police complaint or FIR.",
-            13f,
-            R.color.muted_gray,
-        ).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 7)
-        })
-        val title = editText("Short title, e.g. taxi overcharging", false).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(50), top = 13)
-        }
-        card.addView(title)
-        val type = editText("Incident type: theft, harassment, fraud, or other", false).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(50), top = 8)
-        }
-        card.addView(type)
-        val details = editText("Describe what happened and what help you need", true).apply {
-            minHeight = dp(110)
-            gravity = Gravity.TOP or Gravity.START
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(116), top = 8)
-        }
-        card.addView(details)
-        val status = textView("", 12f, R.color.muted_gray).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            visibility = View.GONE
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-        }
-        card.addView(actionButton("Create demo report", R.drawable.ic_product_check).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(48), top = 12)
-            setOnClickListener {
-                if (title.text.toString().trim().isBlank() || details.text.toString().trim().isBlank()) {
-                    status.visibility = View.VISIBLE
-                    status.setTextColor(color(R.color.warning_amber))
-                    status.text = "Add a short title and description before creating the demo report."
-                    return@setOnClickListener
-                }
-                val reference = "DEMO-${(System.currentTimeMillis() % 100000).toString().padStart(5, '0')}"
-                status.visibility = View.VISIBLE
-                status.setTextColor(color(R.color.electric_green))
-                status.text = "Reference $reference created locally. No police system was contacted and no real FIR was filed."
-            }
-        })
-        return card
     }
 
     private fun openEmergencyDialer() {
@@ -1792,9 +2108,36 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             setLineSpacing(dp(2).toFloat(), 1f)
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 2)
         })
-        addView(textView("${languageName(turn.targetLanguage)} reply", 11f, R.color.muted_gray).apply {
+        val replyHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
+        }
+        replyHeader.addView(textView("${languageName(turn.targetLanguage)} reply", 11f, R.color.muted_gray).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         })
+        replyHeader.addView(TextView(context).apply {
+            text = "🔊 Speak"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTextColor(color(R.color.electric_green))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = GradientDrawable().apply {
+                setColor(color(R.color.surface_elevated))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), color(R.color.electric_green))
+            }
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Speak translated reply aloud"
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply {
+                marginStart = dp(8)
+            }
+            setOnClickListener { speakText(turn.translatedText, turn.targetLanguage) }
+        })
+        addView(replyHeader)
         addView(textView(turn.translatedText, 14f, R.color.text_white).apply {
             setLineSpacing(dp(2).toFloat(), 1f)
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 2)
@@ -1907,14 +2250,19 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         }
 
     fun onParentResume() {
+        initTTS()
+        initSTT()
         embeddedMapView?.onResume()
     }
 
     fun onParentPause() {
         embeddedMapView?.onPause()
+        stopVoiceInput()
+        tts?.stop()
     }
 
     companion object {
         const val REQUEST_CODE_LOCATION = 3001
+        const val REQUEST_CODE_RECORD_AUDIO = 3002
     }
 }

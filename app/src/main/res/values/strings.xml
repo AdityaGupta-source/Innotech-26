@@ -31,6 +31,9 @@
     <string name="home_nav">Home</string>
     <string name="offline_nav">Offline</string>
     <string name="profile_nav">Profile</string>
+    <string name="trip_nav">Trip</string>
+    <string name="sos_nav">SOS</string>
+    <string name="product_check_nav_short">Check</string>
     <string name="product_checker_title">Product Authenticity Checker</string>
     <string name="product_checker_description">Examine product claims, review supporting evidence, and discover what you can verify before buying.</string>
     <string name="product_image_title">Product image</string>

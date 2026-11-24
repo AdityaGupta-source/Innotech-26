@@ -13,9 +13,11 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.scamurai.app.feature.emergency.ui.EmergencyView
 import com.scamurai.app.feature.offline.ui.OfflineShieldView
 import com.scamurai.app.feature.productcheck.data.BackendProductAnalysisService
 import com.scamurai.app.feature.productcheck.ui.ProductCheckerView
+import com.scamurai.app.feature.trip.ui.TripPlannerView
 
 class MainActivity : Activity() {
     private lateinit var screenContainer: FrameLayout
@@ -23,6 +25,8 @@ class MainActivity : Activity() {
     private val navigationItems = mutableListOf<LinearLayout>()
     private var productChecker: ProductCheckerView? = null
     private var offlineShield: OfflineShieldView? = null
+    private var tripPlanner: TripPlannerView? = null
+    private var emergency: EmergencyView? = null
     private var selectedDestination = DESTINATION_HOME
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,9 +41,10 @@ class MainActivity : Activity() {
     private fun createBottomNavigation() {
         val destinations = listOf(
             NavigationDestination(R.string.home_nav, R.drawable.ic_home),
-            NavigationDestination(R.string.product_check_nav, R.drawable.ic_product_check),
+            NavigationDestination(R.string.product_check_nav_short, R.drawable.ic_product_check),
+            NavigationDestination(R.string.trip_nav, R.drawable.ic_trip),
             NavigationDestination(R.string.offline_nav, R.drawable.ic_offline),
-            NavigationDestination(R.string.profile_nav, R.drawable.ic_profile)
+            NavigationDestination(R.string.sos_nav, R.drawable.ic_sos)
         )
         destinations.forEachIndexed { index, destination ->
             val item = LinearLayout(this).apply {
@@ -80,13 +85,18 @@ class MainActivity : Activity() {
     }
 
     private fun showDestination(destination: Int) {
-        if (destination !in DESTINATION_HOME..DESTINATION_PROFILE) return
+        if (destination !in DESTINATION_HOME..DESTINATION_SOS) return
+        val previousDestination = selectedDestination
+        if (previousDestination == DESTINATION_OFFLINE && destination != DESTINATION_OFFLINE) {
+            offlineShield?.onParentPause()
+        }
         selectedDestination = destination
         navigationItems.forEachIndexed { index, item ->
             val selected = index == destination
             item.isSelected = selected
             val views = item.tag as NavigationViews
-            val color = getColor(if (selected) R.color.electric_green else R.color.muted_gray)
+            val activeColor = if (index == DESTINATION_SOS) R.color.danger_coral else R.color.electric_green
+            val color = getColor(if (selected) activeColor else R.color.muted_gray)
             views.icon.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
             views.label.setTextColor(color)
         }
@@ -119,11 +129,25 @@ class MainActivity : Activity() {
             }
             DESTINATION_OFFLINE -> {
                 if (offlineShield == null) {
-                    offlineShield = OfflineShieldView(this)
+                    offlineShield = OfflineShieldView(this).apply {
+                        onOpenEmergency = { showDestination(DESTINATION_SOS) }
+                    }
                 }
+                offlineShield?.refreshSavedTrip()
                 screenContainer.addView(offlineShield, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                offlineShield?.onParentResume()
             }
-            DESTINATION_PROFILE -> screenContainer.addView(createPlaceholder(R.string.profile_placeholder_title))
+            DESTINATION_TRIP -> {
+                if (tripPlanner == null) {
+                    tripPlanner = TripPlannerView(this, onOpenOfflineShield = { showDestination(DESTINATION_OFFLINE) })
+                }
+                screenContainer.addView(tripPlanner, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
+            DESTINATION_SOS -> {
+                // Recreate so offline police data and saved reports are always current.
+                emergency = EmergencyView(this)
+                screenContainer.addView(emergency, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
         }
     }
 
@@ -154,6 +178,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         productChecker?.handleActivityResult(requestCode, resultCode, data)
+        tripPlanner?.handleActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(
@@ -175,6 +200,11 @@ class MainActivity : Activity() {
         offlineShield?.onParentPause()
     }
 
+    override fun onDestroy() {
+        offlineShield?.shutdownVoiceServices()
+        super.onDestroy()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt(KEY_DESTINATION, selectedDestination)
         super.onSaveInstanceState(outState)
@@ -189,7 +219,8 @@ class MainActivity : Activity() {
         private const val KEY_DESTINATION = "selected_destination"
         private const val DESTINATION_HOME = 0
         private const val DESTINATION_PRODUCT = 1
-        private const val DESTINATION_OFFLINE = 2
-        private const val DESTINATION_PROFILE = 3
+        private const val DESTINATION_TRIP = 2
+        private const val DESTINATION_OFFLINE = 3
+        private const val DESTINATION_SOS = 4
     }
 }
