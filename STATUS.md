@@ -29,7 +29,12 @@ but the Android screens have only been checked by building.
 
 ### 2. Offline Shield
 - Destination region detection (GPS or manual), offline OSM map tile download, safety markers, scam advisories per region.
-- On-device ML Kit translation with voice input/output, hourly background sync.
+- On-device ML Kit translation with voice input/output.
+- **Delta sync every 4 hours** (WorkManager, internet required; overdue syncs run as soon as the
+  phone is back online, plus a catch-up check on app launch). Only changed police posts, scam
+  alerts and contacts are downloaded from `GET /api/v1/offline/packs/{region}/changes?since=N`;
+  maps and language packs are never re-downloaded. See [docs/product/offline-shield.md](docs/product/offline-shield.md).
+  The server change log is empty for now, so no real updates have been published yet.
 - Shows the trip saved from the Trip Planner (itinerary, selected places, booking documents).
 - Picks up a region set by the Trip Planner when the tab is opened.
 

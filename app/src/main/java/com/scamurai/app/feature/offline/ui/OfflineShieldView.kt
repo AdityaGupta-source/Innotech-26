@@ -1983,7 +1983,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         })
 
         addView(textView(
-            "When internet is available, Scamurai checks periodically (approximately once per hour) whether newer destination data or scam alerts exist. Only changed data is updated; unchanged map tiles and language models are preserved without redownloading.",
+            "Every 4 hours while you have internet, Scamurai checks for changed police posts, scam alerts and contacts and downloads only those changes. If you were offline for longer, it updates as soon as you are back online. Maps and language packs are never downloaded again.",
             13f,
             R.color.muted_gray
         ).apply {
@@ -2022,12 +2022,15 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             setOnClickListener {
                 isSyncing = true
                 render()
-                mainHandler.postDelayed({
-                    val result = repository.performIncrementalSync(activeRegion)
-                    isSyncing = false
-                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
-                    render()
-                }, 1200)
+                Thread {
+                    val outcome = com.scamurai.app.feature.offline.sync.PackSync(context).run()
+                    mainHandler.post {
+                        isSyncing = false
+                        Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                        // Pick up any changed markers / advisories for the active region.
+                        onTabShown()
+                    }
+                }.apply { name = "scamurai-pack-sync"; start() }
             }
         }
         addView(syncBtn)

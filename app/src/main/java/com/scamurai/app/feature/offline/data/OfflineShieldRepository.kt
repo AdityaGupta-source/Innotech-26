@@ -17,8 +17,16 @@ class OfflineShieldRepository(private val context: Context) {
         }
     }
 
-    // Comprehensive offline safety database for Indian travel hubs
-    val allRegions: List<DestinationRegion> = listOf(
+    private val overlay = PackOverlayStore(context)
+
+    /** Bundled regions with any safety-data changes downloaded by delta sync applied. */
+    val allRegions: List<DestinationRegion> get() = bundledRegions.map(overlay::apply)
+
+    /** All-India essentials with downloaded changes applied. */
+    val defaultAllIndiaRegion: DestinationRegion get() = overlay.apply(bundledAllIndiaRegion)
+
+    // Comprehensive offline safety database for Indian travel hubs (version 0 of each pack)
+    private val bundledRegions: List<DestinationRegion> = listOf(
         DestinationRegion(
             id = "maharashtra_mumbai",
             stateName = "Maharashtra",
@@ -347,7 +355,7 @@ class OfflineShieldRepository(private val context: Context) {
         )
     )
 
-    val defaultAllIndiaRegion: DestinationRegion = DestinationRegion(
+    private val bundledAllIndiaRegion: DestinationRegion = DestinationRegion(
         id = "india_national",
         stateName = "India National",
         regionTitle = "All-India Safety Essentials",
@@ -519,34 +527,6 @@ class OfflineShieldRepository(private val context: Context) {
         prefs.edit().putString(KEY_LAST_SYNC_STATUS, status).apply()
     }
 
-    /**
-     * Incremental sync comparison:
-     * Compares local manifest version hash against remote version hash.
-     * Returns true if changed, without touching unchanged models or map files.
-     */
-    fun performIncrementalSync(region: DestinationRegion): SyncResult {
-        val localVersion = prefs.getString("version_${region.id}", "")
-        val remoteVersion = region.versionHash
-
-        if (localVersion == remoteVersion) {
-            // Already up to date! Do NOT redownload map or language models
-            val now = System.currentTimeMillis()
-            setLastSyncTimestamp(now)
-            setLastSyncStatus("Up to date (no changes)")
-            return SyncResult(isUpdated = false, message = "Everything is up to date.")
-        }
-
-        // Newer version detected: update metadata and destination advisories incrementally
-        prefs.edit().putString("version_${region.id}", remoteVersion).apply()
-        saveStoredRegion(region)
-
-        val now = System.currentTimeMillis()
-        setLastSyncTimestamp(now)
-        setLastSyncStatus("Synchronized successfully")
-        return SyncResult(isUpdated = true, message = "Updated to version ${region.versionHash} without redownloading maps or language models.")
-    }
-
-    data class SyncResult(val isUpdated: Boolean, val message: String)
 
     companion object {
         private const val PREFERENCES_NAME = "scamurai_offline_shield_prefs"

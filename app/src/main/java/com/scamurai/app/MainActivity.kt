@@ -16,6 +16,7 @@ import android.widget.TextView
 import com.scamurai.app.feature.emergency.ui.EmergencyView
 import com.scamurai.app.feature.home.HomeView
 import com.scamurai.app.feature.profile.ui.ProfileView
+import com.scamurai.app.feature.offline.sync.OfflineSyncWorker
 import com.scamurai.app.feature.offline.ui.OfflineShieldView
 import com.scamurai.app.feature.productcheck.data.BackendProductAnalysisService
 import com.scamurai.app.feature.productcheck.ui.ProductCheckerView
@@ -40,6 +41,7 @@ class MainActivity : Activity() {
         bottomNavigation = findViewById(R.id.bottom_navigation)
         createBottomNavigation()
         if (savedInstanceState == null) com.scamurai.app.core.network.BackendHttp.warmUp()
+        OfflineSyncWorker.schedulePeriodicSync(this)
         showDestination(savedInstanceState?.getInt(KEY_DESTINATION, DESTINATION_HOME) ?: DESTINATION_HOME)
     }
 
@@ -177,6 +179,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Overdue (> 4 h)? Queue a sync that runs as soon as there is internet.
+        OfflineSyncWorker.syncIfStale(this)
         offlineShield?.onParentResume()
     }
 
