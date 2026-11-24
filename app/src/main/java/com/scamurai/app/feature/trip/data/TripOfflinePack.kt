@@ -87,10 +87,21 @@ class TripOfflinePack(context: Context) {
             return
         }
         onStatus("$mapText. Downloading ${language.displayName} for offline translation…")
+        // ML Kit retries quietly on a bad network and may never call back. Stop waiting after
+        // 90 s and say it continues in the background; Offline Shield picks the pack up when it lands.
+        var finished = false
+        fun finish(ok: Boolean, text: String) {
+            if (finished) return
+            finished = true
+            onDone(ok, text)
+        }
+        main.postDelayed({
+            finish(mapOk, "$mapText. ${language.displayName} is still downloading in the background; check Offline Shield later.")
+        }, 90_000)
         OfflineTranslationService().downloadModel(
             language.code,
-            onSuccess = { onDone(mapOk, "$mapText. ${language.displayName} translation works offline.") },
-            onFailure = { onDone(false, "$mapText. ${language.displayName} could not be downloaded — try again in Offline Shield.") },
+            onSuccess = { finish(mapOk, "$mapText. ${language.displayName} translation works offline.") },
+            onFailure = { finish(false, "$mapText. ${language.displayName} could not be downloaded; try again in Offline Shield.") },
         )
     }
 

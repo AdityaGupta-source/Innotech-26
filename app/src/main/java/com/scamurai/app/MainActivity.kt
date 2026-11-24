@@ -40,18 +40,39 @@ class MainActivity : Activity() {
         screenContainer = findViewById(R.id.screen_container)
         bottomNavigation = findViewById(R.id.bottom_navigation)
         createBottomNavigation()
+        applySystemBarInsets()
         if (savedInstanceState == null) com.scamurai.app.core.network.BackendHttp.warmUp()
         OfflineSyncWorker.schedulePeriodicSync(this)
         showDestination(savedInstanceState?.getInt(KEY_DESTINATION, DESTINATION_HOME) ?: DESTINATION_HOME)
     }
 
+    /**
+     * Android 15 draws apps edge-to-edge. Keep content below the status bar and lift the
+     * bottom navigation above the gesture / button bar, while its colour fills the area behind.
+     */
+    private fun applySystemBarInsets() {
+        val root = findViewById<View>(android.R.id.content).let { (it as ViewGroup).getChildAt(0) }
+        val navHeight = dp(68)
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            val top = insets.systemWindowInsetTop
+            @Suppress("DEPRECATION")
+            val bottom = insets.systemWindowInsetBottom
+            view.setPadding(0, top, 0, 0)
+            bottomNavigation.setPadding(bottomNavigation.paddingLeft, 0, bottomNavigation.paddingRight, bottom)
+            bottomNavigation.layoutParams = bottomNavigation.layoutParams.apply { height = navHeight + bottom }
+            insets
+        }
+        root.requestApplyInsets()
+    }
+
     private fun createBottomNavigation() {
         val destinations = listOf(
-            NavigationDestination(R.string.home_nav, R.drawable.ic_home),
-            NavigationDestination(R.string.product_check_nav_short, R.drawable.ic_product_check),
-            NavigationDestination(R.string.trip_nav, R.drawable.ic_trip),
-            NavigationDestination(R.string.offline_nav, R.drawable.ic_offline),
-            NavigationDestination(R.string.sos_nav, R.drawable.ic_sos)
+            NavigationDestination(R.string.home_nav, R.drawable.ic2_home),
+            NavigationDestination(R.string.product_check_nav_short, R.drawable.ic2_shield_check),
+            NavigationDestination(R.string.trip_nav, R.drawable.ic2_pin),
+            NavigationDestination(R.string.offline_nav, R.drawable.ic2_wifi),
+            NavigationDestination(R.string.sos_nav, R.drawable.ic2_alert)
         )
         destinations.forEachIndexed { index, destination ->
             val item = LinearLayout(this).apply {
@@ -61,27 +82,25 @@ class MainActivity : Activity() {
                 isFocusable = true
                 background = getDrawable(R.drawable.bg_nav_item)
                 contentDescription = getString(destination.labelRes)
-                setPadding(dp(4), dp(3), dp(4), dp(2))
+                setPadding(0, dp(6), 0, dp(6))
                 setOnClickListener { showDestination(index) }
             }
-            item.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginStart = dp(3)
-                marginEnd = dp(3)
-            }
+            item.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
 
+            // Material 3 style: a soft pill behind the selected icon, label underneath.
             val icon = ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(30))
                 setImageResource(destination.iconRes)
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setPadding(0, dp(4), 0, dp(4))
             }
             val label = TextView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 setText(destination.labelRes)
-                textSize = 10f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                textSize = 11.5f
                 includeFontPadding = false
                 gravity = Gravity.CENTER
-                setPadding(0, dp(2), 0, 0)
+                setPadding(0, dp(4), 0, 0)
             }
             item.addView(icon)
             item.addView(label)
@@ -102,10 +121,24 @@ class MainActivity : Activity() {
             val selected = index == destination
             item.isSelected = selected
             val views = item.tag as NavigationViews
-            val activeColor = if (index == DESTINATION_SOS) R.color.danger_coral else R.color.electric_green
-            val color = getColor(if (selected) activeColor else R.color.muted_gray)
-            views.icon.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
-            views.label.setTextColor(color)
+            val isSos = index == DESTINATION_SOS
+            val iconColor = getColor(
+                when {
+                    selected && isSos -> R.color.danger
+                    selected -> R.color.brand_deep
+                    isSos -> R.color.danger
+                    else -> R.color.ink_muted
+                }
+            )
+            views.icon.colorFilter = PorterDuffColorFilter(iconColor, PorterDuff.Mode.SRC_IN)
+            views.icon.background = if (selected) {
+                android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(15).toFloat()
+                    setColor(getColor(if (isSos) R.color.danger_tint else R.color.brand_tint))
+                }
+            } else null
+            views.label.setTextColor(getColor(if (selected) R.color.ink else R.color.ink_muted))
+            views.label.typeface = android.graphics.Typeface.create(if (selected) "sans-serif-medium" else "sans-serif", android.graphics.Typeface.NORMAL)
         }
 
         screenContainer.removeAllViews()
@@ -119,6 +152,10 @@ class MainActivity : Activity() {
                         openOffline = { showDestination(DESTINATION_OFFLINE) },
                         openSos = { showDestination(DESTINATION_SOS) },
                         openProfile = { showDestination(DESTINATION_PROFILE) },
+                        planDestination = { place ->
+                            showDestination(DESTINATION_TRIP)
+                            tripPlanner?.startWith(place)
+                        },
                     )
                 }
                 home?.onTabShown()
@@ -140,6 +177,7 @@ class MainActivity : Activity() {
                 if (offlineShield == null) {
                     offlineShield = OfflineShieldView(this).apply {
                         onOpenEmergency = { showDestination(DESTINATION_SOS) }
+                        onOpenTrip = { showDestination(DESTINATION_TRIP) }
                     }
                 }
                 offlineShield?.onTabShown()

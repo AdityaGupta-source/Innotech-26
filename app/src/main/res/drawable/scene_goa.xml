@@ -1,0 +1,34 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="360dp" android:height="220dp"
+    android:viewportWidth="360" android:viewportHeight="220">
+    <path android:pathData="M0,0h360v220h-360z" android:fillColor="#CFE5E2" />
+    <path android:pathData="M62,62a22,22 0 1 0 44,0a22,22 0 1 0 -44,0z" android:fillColor="#E7A23A" />
+    <path android:pathData="M0,118h360v64h-360z" android:fillColor="#5E9C96" />
+    <path android:pathData="M0 136q15-5 30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0 M0 156q15-5 30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0t30 0" android:fillColor="#00000000" android:strokeColor="#8CC0BA" android:strokeWidth="2" />
+    <path android:pathData="M54 126h44l-7 9H61z" android:fillColor="#8A5A3C" />
+    <path android:pathData="M74 126V100l18 26z" android:fillColor="#F7F3EC" />
+    <path android:pathData="M0 180 Q180 150 360 172 V220 H0Z" android:fillColor="#EBD9BC" />
+    <path android:pathData="M262 220 C256 180 262 140 282 104" android:fillColor="#00000000" android:strokeColor="#8A5A3C" android:strokeWidth="9" android:strokeLineCap="round" />
+    <group android:translateX="282" android:translateY="104">
+        <path android:pathData="M0 0 C22 -12 46 -10 62 4 C40 0 20 2 0 0Z" android:fillColor="#2F6E55" />
+        <group android:rotation="-48" android:pivotX="0" android:pivotY="0">
+            <path android:pathData="M0 0 C22 -12 46 -10 62 4 C40 0 20 2 0 0Z" android:fillColor="#3C7D5F" />
+        </group>
+        <group android:rotation="-105" android:pivotX="0" android:pivotY="0">
+            <path android:pathData="M0 0 C22 -12 46 -10 62 4 C40 0 20 2 0 0Z" android:fillColor="#2F6E55" />
+        </group>
+        <group android:rotation="-160" android:pivotX="0" android:pivotY="0">
+            <path android:pathData="M0 0 C22 -12 46 -10 62 4 C40 0 20 2 0 0Z" android:fillColor="#3C7D5F" />
+        </group>
+        <group android:rotation="150" android:pivotX="0" android:pivotY="0">
+            <path android:pathData="M0 0 C22 -12 46 -10 62 4 C40 0 20 2 0 0Z" android:fillColor="#2F6E55" />
+        </group>
+        <group android:rotation="40" android:pivotX="0" android:pivotY="0">
+            <path android:pathData="M0 0 C22 -12 46 -10 62 4 C40 0 20 2 0 0Z" android:fillColor="#3C7D5F" />
+        </group>
+    </group>
+    <path android:pathData="M273.5,110a4.5,4.5 0 1 0 9,0a4.5,4.5 0 1 0 -9,0z" android:fillColor="#6B4A30" />
+    <path android:pathData="M282.5,112a4.5,4.5 0 1 0 9,0a4.5,4.5 0 1 0 -9,0z" android:fillColor="#6B4A30" />
+    <path android:pathData="M296 190h40v-14l-20-12-20 12z" android:fillColor="#C9A57C" />
+    <path android:pathData="M290 178l26-18 26 18z" android:fillColor="#8A5A3C" />
+</vector>

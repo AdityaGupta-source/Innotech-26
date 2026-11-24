@@ -93,6 +93,10 @@ Still to do:
 - Encrypt stored tokens and exclude private data from Android backups.
 - Sync trips / reports to the account (needs backend endpoints for trips and incidents).
 
+## Ideas to brainstorm
+- [Hazard alerts without internet](docs/product/ideas/offline-hazard-alerts.md): how to warn
+  a user about a landslide or similar event when they have no internet.
+
 ## Future features (not to be built yet)
 5. Auto-Rickshaw Fare Detection · 6. Restaurant Bill / Overcharging Detection ·
 7. Smartwatch Integration · 8. Community Reviews and Travel-Safety Points.
