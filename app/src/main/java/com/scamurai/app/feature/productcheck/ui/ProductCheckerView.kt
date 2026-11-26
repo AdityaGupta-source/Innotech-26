@@ -29,6 +29,11 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.scamurai.app.R
+import android.widget.Toast
+import com.scamurai.app.core.ui.Ui
+import com.scamurai.app.feature.productcheck.data.SavedProductReport
+import com.scamurai.app.feature.productcheck.data.SavedReportStore
+import com.scamurai.app.feature.productcheck.data.SavedTurn
 import com.scamurai.app.feature.productcheck.domain.ProductAnalysisService
 import com.scamurai.app.feature.productcheck.domain.model.*
 import java.io.ByteArrayOutputStream
@@ -60,12 +65,18 @@ class ProductCheckerView(
     private lateinit var launchpadStartBtn: Button
     private lateinit var launchpadLoadingBar: ProgressBar
     private lateinit var launchpadErrorText: TextView
+    private lateinit var launchpadDetails: LinearLayout
+    private lateinit var launchpadScroll: ScrollView
 
     private var initialProductBitmap: Bitmap? = null
     private var initialProductBase64: String? = null
 
     // Chat fields
     private var currentSessionId: String? = null
+    private var currentProductName = ""
+    private var currentSellerClaims = ""
+    private val reportStore = SavedReportStore(context)
+    private val savedReportsContainer = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val chatMessages = mutableListOf<ChatMessageItem>()
 
     private lateinit var chatHeaderTitle: TextView
@@ -92,7 +103,7 @@ class ProductCheckerView(
 
     init {
         orientation = LinearLayout.VERTICAL
-        setBackgroundColor(color(R.color.midnight_navy))
+        setBackgroundColor(color(R.color.canvas))
         buildViews()
         showLaunchpad()
     }
@@ -112,217 +123,153 @@ class ProductCheckerView(
     // SCREEN 1: CLEAN LAUNCHPAD
     // ─────────────────────────────────────────────────────────────────────────────
 
+    /** Launchpad (design v2): camera viewfinder first, picture tiles by product type, recent checks. */
     private fun buildLaunchpad(): ScrollView {
+        val ui = Ui(context)
         val scroll = ScrollView(context).apply {
             isFillViewport = true
-            clipToPadding = false
-            setPadding(dp(20), dp(22), dp(20), dp(32))
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(color(R.color.canvas))
         }
-
+        launchpadScroll = scroll
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            setPadding(dp(20), dp(24), dp(20), dp(28))
         }
 
-        // Brand Banner
-        val header = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        content.addView(ui.text("Check before you pay", 28f, R.color.ink).apply { typeface = ui.serif })
+        content.addView(ui.text("Point at the label. We'll tell you what to look for.", 14.5f, R.color.ink_muted).apply { layoutParams = ui.params(top = 6) })
+
+        // Viewfinder
+        val finder = FrameLayout(context).apply {
+            background = ui.rounded(R.color.brand_deep, 24)
+            ui.clip(this, 24)
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(250)).apply { topMargin = dp(18) }
         }
-        val badge = ImageView(context).apply {
-            setImageResource(R.drawable.ic_shield)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = getDrawable(R.drawable.bg_shield_badge)
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-        }
-        header.addView(badge)
-
-        val titleCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(14)
-            }
-        }
-        titleCol.addView(TextView(context).apply {
-            text = "Scamurai Authenticity"
-            textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.text_white))
-        })
-        titleCol.addView(TextView(context).apply {
-            text = "OFFICIAL REGULATORY SHIELD"
-            textSize = 10f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.electric_green))
-            letterSpacing = 0.12f
-            setPadding(0, dp(3), 0, 0)
-        })
-        header.addView(titleCol)
-        content.addView(header)
-
-        content.addView(space(24))
-
-        // Headline
-        content.addView(TextView(context).apply {
-            text = "Verify Before You Buy"
-            textSize = 28f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.text_white))
-        })
-        content.addView(TextView(context).apply {
-            text = "Check any product against official government and industry standards. Discover required certifications, test methods, and questions to ask the vendor."
-            textSize = 14f
-            setTextColor(color(R.color.muted_gray))
-            setLineSpacing(dp(3).toFloat(), 1f)
-            setPadding(0, dp(8), 0, dp(20))
-        })
-
-        // Main Input Card
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = getDrawable(R.drawable.bg_checker_card)
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        }
-
-        // Product Name Input
-        card.addView(fieldLabel("WHAT ARE YOU BUYING?"))
-        launchpadProductName = EditText(context).apply {
-            hint = "e.g. Kashmiri Pashmina, Nike Shoes, Gold Bangle..."
-            setHintTextColor(color(R.color.muted_gray))
-            setTextColor(color(R.color.text_white))
-            textSize = 14f
-            background = getDrawable(R.drawable.bg_input)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-                bottomMargin = dp(14)
-            }
-        }
-        card.addView(launchpadProductName)
-
-        // Seller Claims Input
-        card.addView(fieldLabel("SELLER'S CLAIMS & PRICE (OPTIONAL)"))
-        launchpadSellerClaims = EditText(context).apply {
-            hint = "e.g. Seller claims 100% pure Cashmere for ₹2,500"
-            setHintTextColor(color(R.color.muted_gray))
-            setTextColor(color(R.color.text_white))
-            textSize = 14f
-            background = getDrawable(R.drawable.bg_input)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            maxLines = 3
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6)
-                bottomMargin = dp(16)
-            }
-        }
-        card.addView(launchpadSellerClaims)
-
-        // Photo Upload Area
-        card.addView(fieldLabel("PRODUCT PHOTO (RECOMMENDED)"))
         launchpadPhotoPreview = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = getDrawable(R.drawable.bg_image_placeholder)
-            setImageResource(R.drawable.ic_image)
-            setColorFilter(color(R.color.muted_gray))
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(150)).apply {
-                topMargin = dp(8)
-            }
+            visibility = View.GONE
+            contentDescription = "Selected product photo"
         }
-        card.addView(launchpadPhotoPreview)
-
-        launchpadPhotoStatus = TextView(context).apply {
-            text = "No photo selected yet"
-            textSize = 12f
-            setTextColor(color(R.color.muted_gray))
+        finder.addView(launchpadPhotoPreview, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        finder.addView(CornerBrackets(context), FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        val finderCenter = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, dp(10))
         }
-        card.addView(launchpadPhotoStatus)
-
-        // Camera / Gallery Buttons
-        val photoBtnsRow = LinearLayout(context).apply {
+        finderCenter.addView(ui.icon(R.drawable.ic2_camera, R.color.on_brand, 64).apply {
+            setPadding(dp(17), dp(17), dp(17), dp(17))
+            background = GradientDrawable().apply { setColor(0x24FFFFFF); cornerRadius = dp(32).toFloat() }
+        })
+        launchpadPhotoStatus = ui.text("Label, tag or hallmark", 15f, R.color.on_brand, Typeface.BOLD).apply {
+            setPadding(0, dp(12), 0, 0)
+        }
+        finderCenter.addView(launchpadPhotoStatus)
+        finderCenter.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        }
-        val takePhotoBtn = Button(context).apply {
-            text = "Take Photo"
-            isAllCaps = false
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.text_white))
-            background = getDrawable(R.drawable.bg_secondary_action)
-            val icon = getDrawable(R.drawable.ic_camera)
-            icon?.setTint(color(R.color.electric_green))
-            setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
-            compoundDrawablePadding = dp(6)
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
-                marginEnd = dp(6)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+            addView(ui.text("Open camera", 14.5f, R.color.brand_deep, Typeface.BOLD).apply {
+                gravity = Gravity.CENTER
+                background = ui.rounded(R.color.surface, 14)
+                setPadding(dp(18), 0, dp(18), 0)
+                layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(44))
+                isClickable = true
+                setOnClickListener { launchCamera(REQUEST_LAUNCHPAD_CAMERA) }
+            })
+            addView(ui.text("Upload photo", 14f, R.color.brand_tint, Typeface.BOLD).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(14), 0, dp(14), 0)
+                layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(44))
+                isClickable = true
+                setOnClickListener { launchGalleryPicker(REQUEST_LAUNCHPAD_GALLERY) }
+            })
+        })
+        finder.addView(finderCenter, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        content.addView(finder)
+
+        // Picture tiles by product type
+        content.addView(ui.text("Or pick what you're buying", 20f, R.color.ink).apply { typeface = ui.serif; layoutParams = ui.params(top = 26) })
+        val kinds = listOf(
+            Triple("Silk saree", "Look for Silk Mark", R.drawable.scene_saree),
+            Triple("Pashmina", "Look for the GI tag", R.drawable.scene_shawl),
+            Triple("Gold & gems", "Look for HUID hallmark", R.drawable.scene_jewellery),
+            Triple("Electronics", "Look for BIS mark", R.drawable.scene_electronics),
+        )
+        content.addView(ui.grid(2, kinds.map { (name, hint, art) ->
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ui.rounded(R.color.surface, 18, R.color.hairline)
+                ui.clip(this, 18)
+                ui.pressable(this, 18)
+                contentDescription = "$name. $hint"
+                setOnClickListener {
+                    launchpadProductName.setText(name)
+                    launchpadSellerClaims.hint = "e.g. what the seller says about this $name"
+                    showLaunchpadDetails()
+                }
+                addView(ui.scene(art, 92))
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(12))
+                    addView(ui.text(name, 14.5f, R.color.ink, Typeface.BOLD))
+                    addView(ui.text(hint, 12f, R.color.ink_muted).apply { setPadding(0, dp(2), 0, 0) })
+                })
             }
-            setOnClickListener { launchCamera(REQUEST_LAUNCHPAD_CAMERA) }
+        }))
+
+        // Details appear once a photo or a product type is chosen.
+        launchpadDetails = ui.card().apply { visibility = View.GONE }
+        launchpadDetails.addView(ui.label("What is it?", top = 0))
+        launchpadProductName = ui.input("e.g. Banarasi silk saree")
+        launchpadDetails.addView(launchpadProductName)
+        launchpadDetails.addView(ui.label("What does the seller claim? (optional)"))
+        launchpadSellerClaims = ui.input("e.g. Pure silk with Silk Mark", multiLine = true)
+        launchpadDetails.addView(launchpadSellerClaims)
+        launchpadErrorText = ui.text("", 13f, R.color.danger).apply {
+            visibility = View.GONE
+            layoutParams = ui.params(top = 10)
         }
-        val galleryBtn = Button(context).apply {
-            text = "Pick Image"
-            isAllCaps = false
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.text_white))
-            background = getDrawable(R.drawable.bg_secondary_action)
-            val icon = getDrawable(R.drawable.ic_image)
-            icon?.setTint(color(R.color.accent_blue))
-            setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
-            compoundDrawablePadding = dp(6)
-            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
-                marginStart = dp(6)
-            }
-            setOnClickListener { launchGalleryPicker(REQUEST_LAUNCHPAD_GALLERY) }
-        }
-        photoBtnsRow.addView(takePhotoBtn)
-        photoBtnsRow.addView(galleryBtn)
-        card.addView(photoBtnsRow)
-
-        content.addView(card)
-
-        content.addView(space(18))
-
-        // Loading bar
+        launchpadDetails.addView(launchpadErrorText)
         launchpadLoadingBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(color(R.color.brand))
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(6))
+            layoutParams = ui.params(top = 12)
         }
-        content.addView(launchpadLoadingBar)
-
-        // Error text
-        launchpadErrorText = TextView(context).apply {
-            textSize = 13f
-            setTextColor(color(R.color.danger_coral))
-            visibility = View.GONE
-            setPadding(dp(4), dp(6), dp(4), dp(6))
+        launchpadDetails.addView(launchpadLoadingBar)
+        launchpadStartBtn = ui.primaryWide("Start check", R.drawable.ic2_shield_check) { handleStartCheck() }.apply {
+            layoutParams = ui.params(height = dp(54), top = 14)
         }
-        content.addView(launchpadErrorText)
+        launchpadDetails.addView(launchpadStartBtn)
+        content.addView(launchpadDetails)
 
-        // Start Authenticity Check Button
-        launchpadStartBtn = Button(context).apply {
-            text = "Start Authenticity Check"
-            isAllCaps = false
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.dark_icon))
-            background = getDrawable(R.drawable.bg_primary_action)
-            val icon = getDrawable(R.drawable.ic_product_check)
-            icon?.setColorFilter(color(R.color.dark_icon), PorterDuff.Mode.SRC_IN)
-            setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
-            compoundDrawablePadding = dp(8)
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(52)).apply {
-                topMargin = dp(8)
-            }
-            setOnClickListener { handleStartCheck() }
-        }
-        content.addView(launchpadStartBtn)
-
+        content.addView(savedReportsContainer)
         scroll.addView(content)
         return scroll
+    }
+
+    private fun showLaunchpadDetails() {
+        launchpadDetails.visibility = View.VISIBLE
+        launchpadScroll.post { launchpadScroll.smoothScrollTo(0, launchpadDetails.top - dp(12)) }
+    }
+
+    /** White corner brackets that frame the viewfinder. */
+    private class CornerBrackets(context: Context) : View(context) {
+        private val d = context.resources.displayMetrics.density
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 3 * d
+            strokeCap = android.graphics.Paint.Cap.ROUND
+        }
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val m = 22 * d; val l = 28 * d; val w = width.toFloat(); val h = height.toFloat()
+            canvas.drawLine(m, m, m + l, m, paint); canvas.drawLine(m, m, m, m + l, paint)
+            canvas.drawLine(w - m, m, w - m - l, m, paint); canvas.drawLine(w - m, m, w - m, m + l, paint)
+            canvas.drawLine(m, h - m, m + l, h - m, paint); canvas.drawLine(m, h - m, m, h - m - l, paint)
+            canvas.drawLine(w - m, h - m, w - m - l, h - m, paint); canvas.drawLine(w - m, h - m, w - m, h - m - l, paint)
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -340,14 +287,14 @@ class ProductCheckerView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(12))
-            setBackgroundColor(color(R.color.navy_navigation))
+            setBackgroundColor(color(R.color.nav_bar))
         }
 
         val backBtn = TextView(context).apply {
             text = "← New Check"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.accent_blue))
+            setTextColor(color(R.color.link))
             background = getDrawable(R.drawable.bg_secondary_action)
             setPadding(dp(12), dp(8), dp(12), dp(8))
             isClickable = true
@@ -360,7 +307,7 @@ class ProductCheckerView(
             text = "Authenticity Guard"
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.text_white))
+            setTextColor(color(R.color.ink))
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(10)
@@ -368,6 +315,18 @@ class ProductCheckerView(
             }
         }
         header.addView(chatHeaderTitle)
+        header.addView(TextView(context).apply {
+            text = "Save"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color(R.color.on_brand))
+            background = SavedReportViews.saveChipBackground(Ui(context))
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Save this check for offline viewing"
+            setOnClickListener { saveCurrentReport() }
+        })
         root.addView(header)
 
         // Scrollable Chat area containing FAQ Questions Accordion + Official Standard + Chat Messages
@@ -392,10 +351,10 @@ class ProductCheckerView(
             }
         }
         faqQuestionsSection.addView(TextView(context).apply {
-            text = "❓ Questions to Ask the Seller (Tap to expand)"
+            text = "Questions to ask the seller"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.warning_amber))
+            setTextColor(color(R.color.caution))
             setPadding(0, 0, 0, dp(8))
         })
         faqQuestionsContainer = LinearLayout(context).apply {
@@ -411,36 +370,36 @@ class ProductCheckerView(
             visibility = View.GONE
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
-                setColor(color(R.color.card_navy))
+                setColor(color(R.color.surface))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), color(R.color.accent_blue))
+                setStroke(dp(1), color(R.color.link))
             }
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(14)
             }
         }
         officialStandardSection.addView(TextView(context).apply {
-            text = "🏛️ Official Regulatory Standard (RAG Grounded)"
+            text = "Official standard"
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.accent_blue))
+            setTextColor(color(R.color.link))
         })
         officialAuthorityText = TextView(context).apply {
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.text_white))
+            setTextColor(color(R.color.ink))
             setPadding(0, dp(4), 0, 0)
         }
         officialStandardSection.addView(officialAuthorityText)
         officialMarkText = TextView(context).apply {
             textSize = 12f
-            setTextColor(color(R.color.electric_green))
+            setTextColor(color(R.color.brand))
             setPadding(0, dp(2), 0, 0)
         }
         officialStandardSection.addView(officialMarkText)
         officialPortalText = TextView(context).apply {
             textSize = 11f
-            setTextColor(color(R.color.muted_gray))
+            setTextColor(color(R.color.ink_muted))
             setPadding(0, dp(3), 0, 0)
         }
         officialStandardSection.addView(officialPortalText)
@@ -462,7 +421,7 @@ class ProductCheckerView(
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
             setPadding(dp(14), dp(6), dp(14), dp(6))
-            setBackgroundColor(color(R.color.card_navy))
+            setBackgroundColor(color(R.color.surface))
         }
         chatPreviewImage = ImageView(context).apply {
             layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
@@ -473,7 +432,7 @@ class ProductCheckerView(
         val attachLabel = TextView(context).apply {
             text = "Evidence attached"
             textSize = 12f
-            setTextColor(color(R.color.electric_green))
+            setTextColor(color(R.color.brand))
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(10)
             }
@@ -482,7 +441,7 @@ class ProductCheckerView(
         val removeAttachBtn = TextView(context).apply {
             text = "✕"
             textSize = 16f
-            setTextColor(color(R.color.muted_gray))
+            setTextColor(color(R.color.ink_muted))
             setPadding(dp(8), dp(4), dp(8), dp(4))
             isClickable = true
             setOnClickListener { clearChatAttachment() }
@@ -501,7 +460,7 @@ class ProductCheckerView(
         chatLoadingText = TextView(context).apply {
             text = "Checking your message…"
             textSize = 12f
-            setTextColor(color(R.color.muted_gray))
+            setTextColor(color(R.color.ink_muted))
             setPadding(dp(14), dp(5), dp(14), dp(5))
             visibility = View.GONE
         }
@@ -512,12 +471,12 @@ class ProductCheckerView(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(10))
-            setBackgroundColor(color(R.color.card_navy))
+            setBackgroundColor(color(R.color.surface))
         }
 
         val cameraBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_camera)
-            setColorFilter(color(R.color.electric_green), PorterDuff.Mode.SRC_IN)
+            setColorFilter(color(R.color.brand), PorterDuff.Mode.SRC_IN)
             background = getDrawable(R.drawable.bg_nav_item)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             isClickable = true
@@ -529,7 +488,7 @@ class ProductCheckerView(
 
         val galleryBtn = ImageView(context).apply {
             setImageResource(R.drawable.ic_image)
-            setColorFilter(color(R.color.accent_blue), PorterDuff.Mode.SRC_IN)
+            setColorFilter(color(R.color.link), PorterDuff.Mode.SRC_IN)
             background = getDrawable(R.drawable.bg_nav_item)
             setPadding(dp(10), dp(10), dp(10), dp(10))
             isClickable = true
@@ -543,8 +502,8 @@ class ProductCheckerView(
 
         chatMessageInput = EditText(context).apply {
             hint = "Ask a follow-up question..."
-            setHintTextColor(color(R.color.muted_gray))
-            setTextColor(color(R.color.text_white))
+            setHintTextColor(color(R.color.ink_muted))
+            setTextColor(color(R.color.ink))
             textSize = 14f
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
@@ -589,7 +548,7 @@ class ProductCheckerView(
             isFocusable = true
             val icon = ImageView(context).apply {
                 setImageResource(R.drawable.ic_product_check)
-                setColorFilter(color(R.color.dark_icon), PorterDuff.Mode.SRC_IN)
+                setColorFilter(color(R.color.on_brand), PorterDuff.Mode.SRC_IN)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
             }
             addView(icon)
@@ -612,6 +571,39 @@ class ProductCheckerView(
         launchpadErrorText.visibility = View.GONE
         launchpadStartBtn.isEnabled = true
         setChatLoading(false)
+        refreshSavedReports()
+    }
+
+    /** Called when the tab is shown so the saved-checks list reflects changes made elsewhere. */
+    fun onTabShown() = refreshSavedReports()
+
+    private fun refreshSavedReports() {
+        savedReportsContainer.removeAllViews()
+        SavedReportViews.buildList(context, reportStore) { refreshSavedReports() }?.let { savedReportsContainer.addView(it) }
+    }
+
+    private fun saveCurrentReport() {
+        val sessionId = currentSessionId
+        if (sessionId == null || chatMessages.isEmpty()) {
+            Toast.makeText(context, "Start a check before saving it.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val stage = chatMessages.lastOrNull { it.stageData != null }?.stageData
+        reportStore.save(
+            SavedProductReport(
+                id = sessionId,
+                productName = currentProductName,
+                sellerClaims = currentSellerClaims,
+                savedAt = System.currentTimeMillis(),
+                overallStatus = stage?.overallStatus ?: "UNVERIFIED",
+                governingBody = stage?.governingBody.orEmpty(),
+                requiredMark = stage?.requiredCertificateOrMark.orEmpty(),
+                verificationUrl = stage?.officialVerificationUrl.orEmpty(),
+                redFlags = chatMessages.mapNotNull { it.stageData }.flatMap { it.redFlagsDetected }.distinct(),
+                transcript = chatMessages.map { SavedTurn(it.isUser, it.text) },
+            )
+        )
+        Toast.makeText(context, "Saved. You can open it offline from the Check tab.", Toast.LENGTH_SHORT).show()
     }
 
     private fun showChatScreen(productTitle: String) {
@@ -637,6 +629,8 @@ class ProductCheckerView(
 
         // Clear existing chat state
         currentSessionId = null
+        currentProductName = productName
+        currentSellerClaims = sellerClaims
         chatMessages.clear()
         chatMessagesList.removeAllViews()
         faqQuestionsContainer.removeAllViews()
@@ -710,9 +704,9 @@ class ProductCheckerView(
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
-                    setColor(color(R.color.surface_elevated))
+                    setColor(color(R.color.surface_sunken))
                     cornerRadius = dp(10).toFloat()
-                    setStroke(dp(1), color(R.color.border_gray))
+                    setStroke(dp(1), color(R.color.hairline))
                 }
                 setPadding(dp(14), dp(12), dp(14), dp(12))
                 layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -732,7 +726,7 @@ class ProductCheckerView(
                 text = "${index + 1}. \"${q.question}\""
                 textSize = 13.5f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(color(R.color.text_white))
+                setTextColor(color(R.color.ink))
                 layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
             }
             headerRow.addView(questionText)
@@ -740,7 +734,7 @@ class ProductCheckerView(
             val chevron = TextView(context).apply {
                 text = "▼"
                 textSize = 11f
-                setTextColor(color(R.color.muted_gray))
+                setTextColor(color(R.color.ink_muted))
                 setPadding(dp(8), 0, dp(4), 0)
             }
             headerRow.addView(chevron)
@@ -757,22 +751,22 @@ class ProductCheckerView(
             val genuineRow = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
-                    setColor(color(R.color.midnight_navy))
+                    setColor(color(R.color.canvas))
                     cornerRadius = dp(6).toFloat()
                 }
                 setPadding(dp(10), dp(8), dp(10), dp(8))
                 layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             }
             genuineRow.addView(TextView(context).apply {
-                text = "✓ Expected Genuine Answer"
+                text = "What a genuine seller would say"
                 textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(color(R.color.electric_green))
+                setTextColor(color(R.color.brand))
             })
             genuineRow.addView(TextView(context).apply {
                 text = q.expectedGenuineAnswer
                 textSize = 12f
-                setTextColor(color(R.color.text_white))
+                setTextColor(color(R.color.ink))
                 setPadding(0, dp(2), 0, 0)
             })
             expandableContent.addView(genuineRow)
@@ -781,7 +775,7 @@ class ProductCheckerView(
             val redFlagRow = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
-                    setColor(color(R.color.midnight_navy))
+                    setColor(color(R.color.canvas))
                     cornerRadius = dp(6).toFloat()
                 }
                 setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -790,15 +784,15 @@ class ProductCheckerView(
                 }
             }
             redFlagRow.addView(TextView(context).apply {
-                text = "⚠️ Red Flag / Misrepresentation"
+                text = "Red flag"
                 textSize = 11f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(color(R.color.danger_coral))
+                setTextColor(color(R.color.danger))
             })
             redFlagRow.addView(TextView(context).apply {
                 text = q.redFlag
                 textSize = 12f
-                setTextColor(color(R.color.text_white))
+                setTextColor(color(R.color.ink))
                 setPadding(0, dp(2), 0, 0)
             })
             expandableContent.addView(redFlagRow)
@@ -810,11 +804,11 @@ class ProductCheckerView(
                 if (expandableContent.visibility == View.VISIBLE) {
                     expandableContent.visibility = View.GONE
                     chevron.text = "▼"
-                    chevron.setTextColor(color(R.color.muted_gray))
+                    chevron.setTextColor(color(R.color.ink_muted))
                 } else {
                     expandableContent.visibility = View.VISIBLE
                     chevron.text = "▲"
-                    chevron.setTextColor(color(R.color.electric_green))
+                    chevron.setTextColor(color(R.color.brand))
                 }
             }
 
@@ -902,25 +896,25 @@ class ProductCheckerView(
             )
             background = if (item.isUser) {
                 GradientDrawable().apply {
-                    setColor(color(R.color.input_navy))
+                    setColor(color(R.color.input_bg))
                     cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), color(R.color.electric_green))
+                    setStroke(dp(1), color(R.color.brand))
                 }
             } else {
                 GradientDrawable().apply {
-                    setColor(color(R.color.card_navy))
+                    setColor(color(R.color.surface))
                     cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), color(R.color.border_gray))
+                    setStroke(dp(1), color(R.color.hairline))
                 }
             }
         }
 
         if (!item.isUser) {
             bubbleCard.addView(TextView(context).apply {
-                text = "🛡️ Scamurai Guard"
+                text = "Scamurai"
                 textSize = 11.5f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(color(R.color.electric_green))
+                setTextColor(color(R.color.brand))
                 setPadding(0, 0, 0, dp(4))
             })
         }
@@ -939,7 +933,7 @@ class ProductCheckerView(
         bubbleCard.addView(TextView(context).apply {
             text = formatText(item.text)
             textSize = 13.5f
-            setTextColor(color(R.color.text_white))
+            setTextColor(color(R.color.ink))
             setLineSpacing(dp(2).toFloat(), 1f)
         })
 
@@ -947,15 +941,15 @@ class ProductCheckerView(
         if (item.stageData?.overallStatus in listOf("VERIFIED", "SUSPICIOUS", "UNVERIFIED")) {
             val status = item.stageData!!.overallStatus
             val verdictColor = when (status) {
-                "VERIFIED" -> color(R.color.electric_green)
-                "SUSPICIOUS" -> color(R.color.warning_amber)
-                else -> color(R.color.info_lavender)
+                "VERIFIED" -> color(R.color.brand)
+                "SUSPICIOUS" -> color(R.color.caution)
+                else -> color(R.color.plum)
             }
             val verdictBox = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(8), dp(12), dp(8))
                 background = GradientDrawable().apply {
-                    setColor(color(R.color.midnight_navy))
+                    setColor(color(R.color.canvas))
                     cornerRadius = dp(8).toFloat()
                     setStroke(dp(2), verdictColor)
                 }
@@ -1002,18 +996,18 @@ class ProductCheckerView(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(8))
             background = GradientDrawable().apply {
-                setColor(color(R.color.card_navy))
+                setColor(color(R.color.surface))
                 cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), color(R.color.danger_coral))
+                setStroke(dp(1), color(R.color.danger))
             }
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(6)
             }
         }
         errCard.addView(TextView(context).apply {
-            text = "⚠️ $message"
+            text = "$message"
             textSize = 12.5f
-            setTextColor(color(R.color.danger_coral))
+            setTextColor(color(R.color.danger))
         })
         chatMessagesList.addView(errCard)
         scrollChatToBottom()
@@ -1083,8 +1077,9 @@ class ProductCheckerView(
         initialProductBitmap = bitmap
         initialProductBase64 = encodeBitmap(bitmap)
         launchpadPhotoPreview.setImageBitmap(bitmap)
-        launchpadPhotoStatus.text = "✓ Photo attached"
-        launchpadPhotoStatus.setTextColor(color(R.color.electric_green))
+        launchpadPhotoPreview.visibility = View.VISIBLE
+        launchpadPhotoStatus.text = "Photo attached · tap to change"
+        showLaunchpadDetails()
     }
 
     private fun setChatAttachment(bitmap: Bitmap) {
@@ -1133,7 +1128,7 @@ class ProductCheckerView(
         text = title
         textSize = 11.5f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(color(R.color.accent_blue))
+        setTextColor(color(R.color.link))
         letterSpacing = 0.04f
     }
 

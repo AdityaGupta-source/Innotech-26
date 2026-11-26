@@ -1,0 +1,55 @@
+{
+  "_readme": [
+    "Change log for Offline Shield destination packs.",
+    "The Android app ships each region's safety data as version 0. Every entry here is a change on top of that.",
+    "To publish a change: add an item with the next version number for that region and raise the region's 'version' to match.",
+    "Item ids: 'marker:<slug of title>', 'advisory:<n>' or 'contact:<n>' (n = 0-based position in the bundled list), or any new unique id.",
+    "Set \"deleted\": true to remove an item. Only publish information from a reliable, official source."
+  ],
+  "packs": {
+    "india_national": {
+      "version": 0,
+      "items": []
+    },
+    "maharashtra_mumbai": {
+      "version": 0,
+      "items": []
+    },
+    "jammu_kashmir": {
+      "version": 0,
+      "items": []
+    },
+    "delhi_ncr": {
+      "version": 0,
+      "items": []
+    },
+    "rajasthan_jaipur": {
+      "version": 0,
+      "items": []
+    },
+    "karnataka_bengaluru": {
+      "version": 0,
+      "items": []
+    },
+    "goa_coastal": {
+      "version": 0,
+      "items": []
+    },
+    "uttar_pradesh_agra": {
+      "version": 0,
+      "items": []
+    },
+    "uttar_pradesh_varanasi": {
+      "version": 0,
+      "items": []
+    },
+    "kerala_kochi": {
+      "version": 0,
+      "items": []
+    },
+    "punjab_amritsar": {
+      "version": 0,
+      "items": []
+    }
+  }
+}

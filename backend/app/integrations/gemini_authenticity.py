@@ -25,41 +25,81 @@ from app.schemas.authenticity import (
 logger = logging.getLogger(__name__)
 
 
-def _get_model(model_name: str | None = None) -> Any:
-    """Create a Gemini model only when an analysis request is made."""
+_client: Any = None
+
+
+def _get_client() -> Any:
+    """Create the google-genai client lazily, only when an AI request is made."""
+    global _client
     if not settings.gemini_api_key:
         raise RuntimeError("Gemini analysis is not configured.")
+    if _client is None:
+        try:
+            from google import genai
+        except ImportError as error:
+            raise RuntimeError("The google-genai dependency is not installed.") from error
+        _client = genai.Client(api_key=settings.gemini_api_key)
+    return _client
 
-    try:
-        import google.generativeai as genai
-    except ImportError as error:
-        raise RuntimeError("The Gemini client dependency is not installed.") from error
 
-    genai.configure(api_key=settings.gemini_api_key, transport="rest")
-    return genai.GenerativeModel(model_name or settings.gemini_model)
+def _to_parts(contents: Any) -> Any:
+    """Accept the legacy content shape (str or [str, {"mime_type", "data"}]) used by callers."""
+    if isinstance(contents, str):
+        return contents
+    from google.genai import types
+
+    parts: list[Any] = []
+    for item in contents:
+        if isinstance(item, dict) and "data" in item:
+            parts.append(types.Part.from_bytes(data=item["data"], mime_type=item["mime_type"]))
+        else:
+            parts.append(item)
+    return parts
 
 
-async def generate_content_with_fallback(contents: Any, timeout: float = 40.0) -> Any:
+async def _generate_once(
+    model_name: str,
+    contents: Any,
+    json_mode: bool,
+    response_schema: Any = None,
+) -> Any:
+    """One call to one model. The returned object exposes `.text`."""
+    from google.genai import types
+
+    config = None
+    if json_mode or response_schema is not None:
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=response_schema,
+        )
+    return await _get_client().aio.models.generate_content(
+        model=model_name, contents=_to_parts(contents), config=config
+    )
+
+
+async def generate_content_with_fallback(
+    contents: Any,
+    timeout: float = 40.0,
+    json_mode: bool = True,
+    response_schema: Any = None,
+) -> Any:
     """
     Generate content with an automatic multi-model fallback cascade.
     If the primary model is throttled, rate-limited, or unavailable,
     it automatically falls back to subsequent models in order.
+
+    `json_mode` asks Gemini to return JSON only; `response_schema` (a Pydantic model or type)
+    additionally constrains the JSON to that shape.
     """
     candidates = settings.gemini_model_candidates
     last_error: Exception | None = None
 
     for model_name in candidates:
         try:
-            try:
-                model = _get_model(model_name)
-            except TypeError:
-                model = _get_model()
+            call = _generate_once(model_name, contents, json_mode, response_schema)
             if timeout:
-                return await asyncio.wait_for(
-                    model.generate_content_async(contents),
-                    timeout=timeout,
-                )
-            return await model.generate_content_async(contents)
+                return await asyncio.wait_for(call, timeout=timeout)
+            return await call
         except Exception as error:
             logger.warning(
                 "Gemini model '%s' failed (%s: %s). Trying next fallback candidate...",

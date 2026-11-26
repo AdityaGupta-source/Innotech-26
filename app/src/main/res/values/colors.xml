@@ -1,17 +1,31 @@
 <resources>
-    <color name="midnight_navy">#101828</color>
-    <color name="card_navy">#1D2939</color>
-    <color name="electric_green">#B6F36B</color>
-    <color name="text_white">#FFFFFF</color>
-    <color name="muted_gray">#98A2B3</color>
-    <color name="border_gray">#344054</color>
-    <color name="dark_label">#253247</color>
-    <color name="dark_icon">#101828</color>
-    <color name="navy_navigation">#0B1220</color>
-    <color name="surface_elevated">#172337</color>
-    <color name="input_navy">#152236</color>
-    <color name="accent_blue">#7CC4FF</color>
-    <color name="warning_amber">#F6C76A</color>
-    <color name="danger_coral">#FF8A8A</color>
-    <color name="info_lavender">#C4B5FD</color>
+    <!--
+      Scamurai "field guide" palette: warm paper, near-black ink, one peacock-teal brand colour.
+      Vermilion is reserved for SOS / danger, amber for caution. No gradients, no neon.
+    -->
+    <color name="canvas">#F5F1EA</color>          <!-- app background (warm paper) -->
+    <color name="surface">#FFFFFF</color>         <!-- cards -->
+    <color name="surface_sunken">#EFE9DF</color>  <!-- nested panels, icon tiles -->
+    <color name="input_bg">#FAF7F2</color>
+    <color name="nav_bar">#FBF8F3</color>
+    <color name="hairline">#E2DACC</color>
+    <color name="chip_bg">#EFE9DF</color>
+
+    <color name="ink">#1B1A17</color>             <!-- primary text -->
+    <color name="ink_muted">#6A645A</color>       <!-- secondary text (4.9:1 on canvas) -->
+    <color name="ink_faint">#9A9387</color>       <!-- tertiary / disabled -->
+
+    <color name="brand">#0E5D59</color>           <!-- peacock teal -->
+    <color name="brand_deep">#0A4441</color>      <!-- hero card, pressed -->
+    <color name="brand_tint">#E3EFEC</color>
+    <color name="on_brand">#FFFFFF</color>
+    <color name="marigold">#D9962B</color>        <!-- small highlights only -->
+
+    <color name="success">#2E7A4E</color>
+    <color name="success_tint">#E6F0EA</color>
+    <color name="caution">#A8650A</color>
+    <color name="danger">#C23B26</color>          <!-- vermilion: SOS and errors only -->
+    <color name="danger_tint">#F8E6E1</color>
+    <color name="link">#2F5B86</color>
+    <color name="plum">#6B4F8A</color>
 </resources>

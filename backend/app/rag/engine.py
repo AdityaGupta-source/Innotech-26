@@ -4,14 +4,12 @@ Combines Gemini multimodal AI with grounded official standards from knowledge_ba
 Prevents hallucination by enforcing citations of official Indian regulatory sources.
 """
 
-import asyncio
 import base64
 import json
 import re
-from typing import Any, List, Optional
+
 from pydantic import BaseModel
 
-from app.core.config import settings
 from app.integrations.gemini_authenticity import generate_content_with_fallback
 from app.rag.knowledge_base import RegulatoryStandard, retrieve_standards_for_product
 
@@ -19,8 +17,8 @@ from app.rag.knowledge_base import RegulatoryStandard, retrieve_standards_for_pr
 class ChatMessage(BaseModel):
     role: str  # "user" or "assistant"
     text: str
-    image_base64: Optional[str] = None
-    image_mime_type: Optional[str] = None
+    image_base64: str | None = None
+    image_mime_type: str | None = None
 
 
 class VerificationStage(BaseModel):
@@ -30,26 +28,14 @@ class VerificationStage(BaseModel):
     required_certificate_or_mark: str
     is_mandatory: bool
     official_verification_url: str
-    suggested_seller_questions: List[dict]
-    requested_evidence_prompt: Optional[str] = None
-    red_flags_detected: List[str] = []
+    suggested_seller_questions: list[dict]
+    requested_evidence_prompt: str | None = None
+    red_flags_detected: list[str] = []
 
 
 class ChatResponse(BaseModel):
     reply_text: str
     stage: VerificationStage
-
-
-def _get_gemini_model():
-    if not settings.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured in backend .env.")
-    try:
-        import google.generativeai as genai
-    except ImportError as exc:
-        raise RuntimeError("google.generativeai dependency is not installed.") from exc
-
-    genai.configure(api_key=settings.gemini_api_key, transport="rest")
-    return genai.GenerativeModel(settings.gemini_model)
 
 
 def _extract_json_block(text: str) -> dict:
@@ -210,8 +196,8 @@ def _fallback_followup_reply(
 
 
 async def start_authenticity_chat(
-    product_image_base64: Optional[str],
-    product_image_mime: Optional[str],
+    product_image_base64: str | None,
+    product_image_mime: str | None,
     product_hint: str,
     seller_claims: str,
 ) -> ChatResponse:
@@ -321,7 +307,7 @@ Respond in JSON format with two keys:
         )
         return ChatResponse(reply_text=reply, stage=stage)
 
-    except Exception as exc:
+    except Exception:
         # Graceful fallback grounded on RAG standards even if Gemini is temporarily unreachable
         fallback_reply = (
             f"### Product Authenticity Analysis: {standard.product_category}\n\n"
@@ -346,10 +332,10 @@ Respond in JSON format with two keys:
 
 
 async def continue_authenticity_chat(
-    history: List[ChatMessage],
+    history: list[ChatMessage],
     user_message: str,
-    evidence_image_base64: Optional[str] = None,
-    evidence_image_mime: Optional[str] = None,
+    evidence_image_base64: str | None = None,
+    evidence_image_mime: str | None = None,
 ) -> ChatResponse:
     """
     Continues the multi-turn chat when the user replies or uploads evidence (e.g. photo of GI tag, HUID, bill).

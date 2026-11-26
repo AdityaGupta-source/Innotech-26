@@ -4,9 +4,9 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="@color/dark_icon"
+        android:fillColor="@color/on_brand"
         android:pathData="M12,2.2L20,5.4V11c0,5.15 -3.12,9.62 -8,11.25C7.12,20.62 4,16.15 4,11V5.4L12,2.2Z" />
     <path
-        android:fillColor="@color/electric_green"
+        android:fillColor="@color/brand"
         android:pathData="M10.55,15.7L7.3,12.45L8.7,11.05L10.55,12.9L15.3,8.15L16.7,9.55L10.55,15.7Z" />
 </vector>

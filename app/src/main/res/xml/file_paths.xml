@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Incident evidence photos live in app-private storage and are shared only when the user chooses to. -->
+    <files-path name="incident_evidence" path="incident_evidence/" />
+</paths>

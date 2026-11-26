@@ -1,21 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Nav items have no box; the selected state is drawn as a pill behind the icon (bg_nav_indicator). -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_selected="true">
-        <shape android:shape="rectangle">
-            <solid android:color="#21344A" />
-            <corners android:radius="14dp" />
-        </shape>
-    </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
-            <solid android:color="#1A2A3E" />
+            <solid android:color="#0F1B1A17" />
             <corners android:radius="14dp" />
         </shape>
     </item>
-    <item>
-        <shape android:shape="rectangle">
-            <solid android:color="@android:color/transparent" />
-            <corners android:radius="14dp" />
-        </shape>
-    </item>
+    <item><color android:color="@android:color/transparent" /></item>
 </selector>

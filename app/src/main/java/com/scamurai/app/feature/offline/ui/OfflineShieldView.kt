@@ -22,6 +22,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -43,6 +47,9 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.scamurai.app.R
 import com.scamurai.app.feature.offline.data.*
+import com.scamurai.app.feature.trip.data.SavedTrip
+import com.scamurai.app.feature.trip.data.TripStore
+import com.scamurai.app.feature.trip.data.formatRupees
 import android.view.MotionEvent
 import android.widget.HorizontalScrollView
 import com.scamurai.app.feature.offline.data.SafetyMarker
@@ -60,6 +67,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val rootLayout = LinearLayout(context)
+    var onOpenEmergency: (() -> Unit)? = null
     private var activeRegion: DestinationRegion = repository.getStoredRegion() ?: repository.allRegions.first()
     private val downloadedModelCodes = mutableSetOf<String>()
 
@@ -77,6 +85,14 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     private var translationSourceLang = "en"
     private var translationTargetLang = "mr"
     private val conversationTurns = mutableListOf<ConversationTurn>()
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isListening = false
+    private var voiceInputButton: TextView? = null
+    private var pendingVoiceInput: EditText? = null
+    private var pendingVoiceSourceLanguage = "en"
+    private var pendingVoiceTranslation: (() -> Unit)? = null
 
     private data class ConversationTurn(
         val sourceLanguage: String,
@@ -88,21 +104,231 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     private var embeddedMapView: MapView? = null
     private var fullscreenMapDialog: Dialog? = null
 
+    private val ui = com.scamurai.app.core.ui.Ui(context)
+    private var offlineTab = 0
+    private val phraseTranslations = mutableMapOf<String, String>()
+    private val pendingPhrases = mutableSetOf<String>()
+    var onOpenTrip: (() -> Unit)? = null
+
+    private val phrases = listOf(
+        "Please use the meter",
+        "How much is this?",
+        "Is this the real price?",
+        "Where is the police station?",
+        "Please call the police",
+        "I need help",
+    )
+
+
     init {
-        setBackgroundColor(color(R.color.midnight_navy))
+        setBackgroundColor(color(R.color.canvas))
         isFillViewport = true
         clipToPadding = false
-        setPadding(dp(18), dp(20), dp(18), dp(32))
+        setPadding(0, 0, 0, 0)
         // Ensure the ScrollView does not steal focus from child buttons
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         isClickable = false
         isFocusable = false
+
+        initTTS()
+        initSTT()
 
         rootLayout.orientation = LinearLayout.VERTICAL
         addView(rootLayout, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         loadDownloadedModels()
         render()
+    }
+
+    private fun initTTS() {
+        if (tts != null) return
+        ttsReady = false
+        tts = TextToSpeech(context.applicationContext) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (!ttsReady) {
+                tts = null
+            }
+        }
+    }
+
+    private fun initSTT() {
+        if (speechRecognizer != null || !SpeechRecognizer.isRecognitionAvailable(context)) return
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
+    }
+
+    private fun speakText(text: String, languageCode: String) {
+        val spokenText = text.trim()
+        if (spokenText.isBlank()) return
+
+        if (tts == null) initTTS()
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            Toast.makeText(context, "Voice output is still loading. Please try again in a moment.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val locale = Locale(languageCode)
+        val languageStatus = engine.isLanguageAvailable(locale)
+        if (languageStatus == TextToSpeech.LANG_MISSING_DATA ||
+            languageStatus == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            Toast.makeText(
+                context,
+                "Voice output for ${languageName(languageCode)} is not installed on this device.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val setLanguageStatus = engine.setLanguage(locale)
+        if (setLanguageStatus == TextToSpeech.LANG_MISSING_DATA ||
+            setLanguageStatus == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            Toast.makeText(
+                context,
+                "Voice output for ${languageName(languageCode)} is not supported on this device.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        engine.setSpeechRate(0.95f)
+        engine.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "scamurai_translation_${SystemClock.uptimeMillis()}")
+    }
+
+    private fun requestSpeechInput(
+        input: EditText,
+        sourceLanguage: String,
+        onRecognized: () -> Unit,
+    ) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            val activity = context as? Activity
+            if (activity == null) {
+                Toast.makeText(context, "Microphone permission is required for voice input.", Toast.LENGTH_LONG).show()
+                return
+            }
+            pendingVoiceInput = input
+            pendingVoiceSourceLanguage = sourceLanguage
+            pendingVoiceTranslation = onRecognized
+            ActivityCompat.requestPermissions(
+                activity,
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                REQUEST_CODE_RECORD_AUDIO
+            )
+            return
+        }
+
+        startSpeechRecognition(input, sourceLanguage, onRecognized)
+    }
+
+    private fun startSpeechRecognition(
+        input: EditText,
+        sourceLanguage: String,
+        onRecognized: () -> Unit,
+    ) {
+        initSTT()
+        val recognizer = speechRecognizer
+        if (recognizer == null) {
+            Toast.makeText(context, "Voice input is not available on this device.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (isListening) {
+            stopVoiceInput()
+            Toast.makeText(context, "Voice input stopped.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val recognitionIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale(sourceLanguage).toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak in ${languageName(sourceLanguage)}")
+        }
+
+        recognizer.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+
+            override fun onError(error: Int) {
+                if (!isListening) return
+                isListening = false
+                updateVoiceInputButtonState()
+                val message = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH -> "I couldn't understand that. Please try again."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required for voice input."
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Voice input is busy. Please try again."
+                    else -> "Voice input was unavailable. Please try again."
+                }
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+
+            override fun onResults(results: Bundle?) {
+                if (!isListening) return
+                isListening = false
+                updateVoiceInputButtonState()
+                val spokenText = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                if (spokenText.isBlank()) {
+                    Toast.makeText(context, "I couldn't understand that. Please try again.", Toast.LENGTH_SHORT).show()
+                    return
+                }
+
+                input.setText(spokenText)
+                input.setSelection(input.text.length)
+                mainHandler.post { onRecognized() }
+            }
+
+        })
+
+        isListening = true
+        updateVoiceInputButtonState()
+        try {
+            recognizer.startListening(recognitionIntent)
+        } catch (_: Exception) {
+            isListening = false
+            updateVoiceInputButtonState()
+            Toast.makeText(context, "Voice input could not be started on this device.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopVoiceInput() {
+        speechRecognizer?.cancel()
+        isListening = false
+        updateVoiceInputButtonState()
+    }
+
+    private fun updateVoiceInputButtonState() {
+        val button = voiceInputButton ?: return
+        button.text = if (isListening) "Listening… tap to stop" else "Tap to speak"
+        button.textSize = if (isListening) 12f else 11.5f
+        button.typeface = Typeface.DEFAULT_BOLD
+        button.setTextColor(color(if (isListening) R.color.on_brand else R.color.ink))
+        button.background = GradientDrawable().apply {
+            setColor(if (isListening) color(R.color.brand) else color(R.color.surface_sunken))
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), if (isListening) color(R.color.brand) else color(R.color.hairline))
+        }
+        button.contentDescription = if (isListening) "Stop listening" else "Start voice input"
+    }
+
+    fun shutdownVoiceServices() {
+        stopVoiceInput()
+        pendingVoiceInput = null
+        pendingVoiceTranslation = null
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        tts?.stop()
+        tts?.shutdown()
+        tts = null
+        ttsReady = false
     }
 
     private fun loadDownloadedModels() {
@@ -112,188 +338,408 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         }
     }
 
+    // ─────────────────────────────────────────────────────────────────────────────
+    // DESIGN v2: map first, "ready without internet" checklist, then tabs
+    // ─────────────────────────────────────────────────────────────────────────────
+
     private fun render() {
         rootLayout.removeAllViews()
-        rootLayout.addView(buildHeader())
-        rootLayout.addView(space(18))
+        rootLayout.addView(buildMapHero())
+        val sheet = ui.sheet(24)
+        rootLayout.addView(sheet)
 
-        // Full offline suite is directly available
-        rootLayout.addView(buildStatusBadgeCard())
-        rootLayout.addView(space(14))
+        selectedMarker?.let { sheet.addView(buildMarkerCard(it)); sheet.addView(space(16)) }
 
-        // STEP 2: Location and Destination Region Card
-        rootLayout.addView(buildLocationCard())
-        rootLayout.addView(space(14))
+        sheet.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ui.text("Ready without internet", 22f, R.color.ink).apply { typeface = ui.serif; layoutParams = ui.weighted() })
+            addView(ui.text(if (isSyncing) "Checking…" else syncAgeText(), 12f, R.color.ink_muted).apply {
+                setPadding(dp(8), dp(10), 0, dp(10))
+                contentDescription = "Check for updates. ${syncAgeText()}"
+                isClickable = true
+                setOnClickListener { runSync() }
+            })
+        })
+        sheet.addView(buildReadiness())
 
-        // STEP 3: Offline Map & Local Safety Downloads
-        rootLayout.addView(buildMapAndSafetyCard())
-        rootLayout.addView(space(14))
-
-        // STEP 3 & 4: Regional Language Packs & Full Offline Translation
-        rootLayout.addView(buildLanguagePacksCard())
-        rootLayout.addView(space(14))
-        rootLayout.addView(buildOfflineTranslatorCard())
-        rootLayout.addView(space(14))
-
-        // STEP 6: Hourly Synchronization Status
-        rootLayout.addView(buildSyncCard())
-        rootLayout.addView(space(14))
-
-        // Emergency Assistance & Demo Incident Report
-        rootLayout.addView(buildEmergencyCard())
-        rootLayout.addView(space(14))
-        rootLayout.addView(buildIncidentReportCard())
+        sheet.addView(ui.segmented(listOf("Phrases", "Scam alerts", "Local help"), offlineTab) { offlineTab = it; render() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(20)
+        })
+        when (offlineTab) {
+            0 -> {
+                sheet.addView(buildPhraseCards())
+                sheet.addView(space(16))
+                sheet.addView(buildOfflineTranslatorCard())
+            }
+            1 -> sheet.addView(buildAlertsList())
+            else -> sheet.addView(buildLocalHelp())
+        }
     }
+
+    private fun syncAgeText(): String {
+        val ts = repository.getLastSyncTimestamp()
+        if (ts <= 0) return "Not checked yet"
+        val minutes = (System.currentTimeMillis() - ts) / 60_000
+        return when {
+            minutes < 1 -> "Updated just now"
+            minutes < 60 -> "Updated $minutes min ago"
+            minutes < 24 * 60 -> "Updated ${minutes / 60} h ago"
+            else -> "Updated " + SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(ts))
+        }
+    }
+
+    private fun runSync() {
+        if (isSyncing) return
+        isSyncing = true
+        render()
+        Thread {
+            val outcome = com.scamurai.app.feature.offline.sync.PackSync(context).run()
+            mainHandler.post {
+                isSyncing = false
+                Toast.makeText(context, outcome.message, Toast.LENGTH_LONG).show()
+                onTabShown()
+            }
+        }.apply { name = "scamurai-pack-sync"; start() }
+    }
+
+    private fun regionShortName(): String =
+        activeRegion.regionTitle.substringBefore(" &").substringBefore(",").trim().ifBlank { activeRegion.stateName }
+
+    private fun buildMapHero(): View {
+        val hero = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(340))
+            setBackgroundColor(color(R.color.surface_sunken))
+        }
+        val mapReady = repository.isMapDownloaded(activeRegion.id)
+        if (mapReady) {
+            try {
+                val mapView = mapManager.createMapView(activeRegion, onMarkerClicked = { clicked ->
+                    selectedMarker = clicked
+                    render()
+                })
+                embeddedMapView = mapView
+                // Pinch to zoom; the stock +/- overlay does not fit the design.
+                mapView.zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
+                mapView.setMultiTouchControls(true)
+                mapView.setOnTouchListener { v, event ->
+                    when (event.action) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
+                    }
+                    false
+                }
+                hero.addView(mapView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                selectedMarker?.let { m ->
+                    mapView.controller.setCenter(GeoPoint(m.latitude, m.longitude))
+                    mapView.controller.setZoom(15.5)
+                }
+            } catch (e: Exception) {
+                hero.addView(textView("Map could not be shown: ${e.message}", 12f, R.color.ink_muted), FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            }
+            hero.addView(ui.circleButton(R.drawable.ic2_target, "Full screen map") { showFullscreenMap() },
+                FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply { rightMargin = dp(16); bottomMargin = dp(40) })
+        } else {
+            embeddedMapView = null
+            hero.addView(ImageView(context).apply {
+                setImageResource(com.scamurai.app.core.ui.SceneArt.forDestination(activeRegion.regionTitle + " " + activeRegion.stateName))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            val label = if (isMapDownloading) "Downloading map… $mapDownloadPercent%" else "Download offline map"
+            hero.addView(ui.text(label, 14.5f, R.color.brand_deep, Typeface.BOLD).apply {
+                gravity = Gravity.CENTER
+                background = ui.rounded(R.color.surface, 16)
+                setPadding(dp(18), 0, dp(18), 0)
+                isClickable = !isMapDownloading
+                contentDescription = label
+                setOnClickListener { if (!isMapDownloading) startMapDownload(activeRegion, "Saving") }
+            }, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.CENTER).apply { topMargin = -dp(12) })
+        }
+        // Region chip (top-left) and change-region button (top-right)
+        hero.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ui.rounded(R.color.surface, 18)
+            setPadding(dp(12), 0, dp(12), 0)
+            addView(View(context).apply {
+                background = ui.rounded(if (mapReady) R.color.success else R.color.caution, 4)
+                layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) }
+            })
+            addView(ui.text("${regionShortName()} · ${if (mapReady) "offline" else "map not saved"}", 13.5f, R.color.ink, Typeface.BOLD))
+        }, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply { leftMargin = dp(16); topMargin = dp(16) })
+        hero.addView(ui.circleButton(R.drawable.ic2_sliders, "Change region") { showRegionOptions() },
+            FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END).apply { rightMargin = dp(16); topMargin = dp(12) })
+        return hero
+    }
+
+    private fun showRegionOptions() {
+        android.app.AlertDialog.Builder(context)
+            .setTitle("Change region")
+            .setItems(arrayOf("Use my current location", "Choose a destination or place")) { _, which ->
+                if (which == 0) requestLocationAndDetectRegion() else showTouristDestinationPicker()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showMapOptions() {
+        android.app.AlertDialog.Builder(context)
+            .setTitle("Offline map")
+            .setItems(arrayOf("Open full screen", "Update map", "Remove map from phone")) { _, which ->
+                when (which) {
+                    0 -> showFullscreenMap()
+                    1 -> {
+                        repository.setMapDownloaded(activeRegion.id, false)
+                        startMapDownload(activeRegion, "Updating")
+                    }
+                    else -> {
+                        mapManager.clearCache()
+                        repository.setMapDownloaded(activeRegion.id, false)
+                        selectedMarker = null
+                        Toast.makeText(context, "Offline map removed", Toast.LENGTH_SHORT).show()
+                        render()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showLanguagePacksDialog() {
+        val list = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(ui.text("Downloaded languages translate on your phone without internet.", 13.5f, R.color.ink_muted))
+            activeRegion.supportedLanguages.forEach { addView(buildLanguageRow(it)) }
+        }
+        android.app.AlertDialog.Builder(context)
+            .setTitle("Languages for ${regionShortName()}")
+            .setView(ScrollView(context).apply { addView(list) })
+            .setPositiveButton("Done") { _, _ -> render() }
+            .show()
+    }
+
+    private fun primaryLanguage(): RegionalLanguage? =
+        activeRegion.supportedLanguages.firstOrNull { it.isPrimary && it.code != "en" }
+            ?: activeRegion.supportedLanguages.firstOrNull { it.code != "en" }
+
+    private fun buildReadiness(): View {
+        val mapReady = repository.isMapDownloaded(activeRegion.id)
+        val lang = primaryLanguage()
+        val langReady = lang != null && downloadedModelCodes.contains(lang.code)
+        val langBusy = lang != null && downloadingLanguageCodes.contains(lang.code)
+        val trip = com.scamurai.app.feature.trip.data.TripStore(context).load()
+        fun tile(icon: Int, title: String, ready: Boolean, status: String, onClick: () -> Unit): View =
+            ui.infoTile(icon, if (ready) R.color.success else R.color.ink_muted, if (ready) R.color.success_tint else R.color.surface_sunken,
+                title, status, if (ready) R.color.success else R.color.ink_muted).apply {
+                contentDescription = "$title, $status"
+                ui.pressable(this, 16)
+                setOnClickListener { onClick() }
+            }
+        return ui.grid(2, listOf(
+            tile(R.drawable.ic2_map, "Street map", mapReady,
+                when { mapReady -> "Saved"; isMapDownloading -> "$mapDownloadPercent%"; else -> "Tap to download" }) {
+                when {
+                    isMapDownloading -> Unit
+                    mapReady -> showMapOptions()
+                    else -> startMapDownload(activeRegion, "Saving")
+                }
+            },
+            tile(R.drawable.ic2_chat, lang?.displayName?.substringBefore(" (") ?: "Language", langReady,
+                when { langReady -> "Saved"; langBusy -> "Downloading…"; else -> "Tap to download" }) { showLanguagePacksDialog() },
+            tile(R.drawable.ic2_alert, "${activeRegion.scamAdvisories.size} scam alerts", true, "Saved") { offlineTab = 1; render() },
+            tile(R.drawable.ic2_pin, "Your trip", trip != null, if (trip != null) trip.plan.destination else "No trip yet") { onOpenTrip?.invoke() },
+        ), gapDp = 10, topDp = 14)
+    }
+
+    private fun buildPhraseCards(): View {
+        val lang = primaryLanguage()
+        val ready = lang != null && downloadedModelCodes.contains(lang.code)
+        val column = ui.column().apply { layoutParams = ui.params(top = 14) }
+        if (lang == null) return column
+        if (!ready) {
+            column.addView(ui.banner("Download ${lang.displayName.substringBefore(" (")} to see these phrases and translate without internet.", R.color.caution))
+        }
+        val cards = phrases.map { phrase ->
+            val key = "${lang.code}|$phrase"
+            val translated = phraseTranslations[key]
+            if (ready && translated == null && key !in pendingPhrases) {
+                pendingPhrases += key
+                translationService.translate(phrase, "en", lang.code,
+                    onSuccess = { out -> phraseTranslations[key] = out.substringAfter("]: ").substringBefore("\n(").trim(); pendingPhrases -= key; render() },
+                    onFailure = { pendingPhrases -= key })
+            }
+            val urgent = phrase == "I need help" || phrase == "Please call the police"
+            ui.column().apply {
+                background = if (urgent) ui.rounded(R.color.danger_tint, 18) else ui.rounded(R.color.surface, 18, R.color.hairline)
+                setPadding(dp(14), dp(14), dp(14), dp(12))
+                minimumHeight = dp(118)
+                addView(ui.text(phrase, 13.5f, R.color.ink, Typeface.BOLD))
+                addView(ui.text(translated ?: if (ready) "…" else "—", 16f, if (urgent) R.color.danger else R.color.brand_deep).apply {
+                    layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6) }
+                })
+                if (translated != null) addView(ui.icon(R.drawable.ic2_speaker, if (urgent) R.color.danger else R.color.brand, 36).apply {
+                    setPadding(dp(9), dp(9), dp(9), dp(9))
+                    background = ui.rounded(if (urgent) R.color.surface else R.color.brand_tint, 18)
+                    contentDescription = "Play \"$phrase\" in ${lang.displayName}"
+                    isClickable = true
+                    setOnClickListener { speakText(translated, lang.code) }
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { gravity = Gravity.END }
+                })
+            }
+        }
+        column.addView(ui.grid(2, cards, gapDp = 10, topDp = 10))
+        return column
+    }
+
+    private fun buildAlertsList(): View = ui.column().apply {
+        layoutParams = ui.params(top = 14)
+        if (activeRegion.scamAdvisories.isEmpty()) addView(ui.body("No scam alerts saved for this region yet."))
+        activeRegion.scamAdvisories.forEach { advisory ->
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = ui.rounded(R.color.surface, 18, R.color.hairline)
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                layoutParams = ui.params(top = 10)
+                addView(ui.iconTile(R.drawable.ic2_alert, R.color.caution, size = 40, tileRes = R.color.surface_sunken))
+                addView(ui.column().apply {
+                    layoutParams = ui.weighted(start = 12)
+                    addView(ui.text(advisory.substringBefore(':').trim(), 14.5f, R.color.ink, Typeface.BOLD))
+                    addView(ui.text(advisory.substringAfter(':', "").trim(), 13.5f, R.color.ink_muted).apply {
+                        setLineSpacing(0f, 1.25f); setPadding(0, dp(4), 0, 0)
+                    })
+                })
+            })
+        }
+    }
+
+    private fun buildLocalHelp(): View = ui.column().apply {
+        layoutParams = ui.params(top = 14)
+        addView(ui.column().apply {
+            background = ui.rounded(R.color.surface, 18, R.color.hairline)
+            setPadding(dp(14), dp(2), dp(14), dp(2))
+            activeRegion.emergencyContacts.forEachIndexed { index, contact ->
+                if (index > 0) addView(View(context).apply { setBackgroundColor(color(R.color.hairline)) }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(12), 0, dp(12))
+                    contentDescription = "Call $contact"
+                    ui.pressable(this, 12)
+                    setOnClickListener { dialContact(contact) }
+                    addView(ui.column().apply {
+                        layoutParams = ui.weighted()
+                        addView(ui.text(contact.substringBefore(':').trim(), 14.5f, R.color.ink, Typeface.BOLD))
+                        val number = contact.substringAfter(':', "").trim()
+                        if (number.isNotBlank()) addView(ui.text(number, 13f, R.color.ink_muted).apply { setPadding(0, dp(2), 0, 0) })
+                    })
+                    addView(ui.icon(R.drawable.ic2_phone, R.color.brand, 20))
+                })
+            }
+        })
+        val places = activeRegion.markers.filter { it.type in setOf("police", "verified_desk", "hospital", "helpline") }
+        if (places.isNotEmpty()) {
+            addView(ui.label("Places saved on the map", top = 20))
+            places.forEach { marker ->
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = ui.rounded(R.color.surface, 16, R.color.hairline)
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    layoutParams = ui.params(top = 8)
+                    val (icon, tint) = when (marker.type) {
+                        "hospital" -> R.drawable.ic2_cross to R.color.danger
+                        "police" -> R.drawable.ic2_shield to R.color.link
+                        else -> R.drawable.ic2_pin to R.color.brand
+                    }
+                    addView(ui.iconTile(icon, tint, size = 40, tileRes = R.color.surface_sunken))
+                    addView(ui.column().apply {
+                        layoutParams = ui.weighted(start = 12)
+                        addView(ui.text(marker.title, 14f, R.color.ink, Typeface.BOLD))
+                        if (marker.description.isNotBlank()) addView(ui.text(marker.description, 12.5f, R.color.ink_muted).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(2), 0, 0) })
+                    })
+                    addView(ui.textButton("Show").apply {
+                        contentDescription = "Show ${marker.title} on the map"
+                        setOnClickListener {
+                            selectedMarker = marker
+                            render()
+                            post { smoothScrollTo(0, 0) }
+                        }
+                    })
+                })
+            }
+        }
+        addView(ui.button("Open SOS", danger = true).apply {
+            layoutParams = ui.params(height = dp(52), top = 18)
+            setOnClickListener { onOpenEmergency?.invoke() }
+        })
+    }
+
+    private fun buildMarkerCard(marker: SafetyMarker): View = ui.column().apply {
+        background = ui.rounded(R.color.surface, 18, R.color.hairline)
+        setPadding(dp(16), dp(14), dp(12), dp(14))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ui.column().apply {
+                layoutParams = ui.weighted()
+                addView(ui.text(marker.title, 15f, R.color.ink, Typeface.BOLD))
+                if (marker.description.isNotBlank()) addView(ui.text(marker.description, 13f, R.color.ink_muted).apply { setPadding(0, dp(2), 0, 0) })
+            })
+            addView(ui.icon(R.drawable.ic2_close, R.color.ink_muted, 36).apply {
+                setPadding(dp(9), dp(9), dp(9), dp(9))
+                contentDescription = "Close"
+                isClickable = true
+                setOnClickListener { selectedMarker = null; render() }
+            })
+        })
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = ui.params(top = 6)
+            Regex("""\+?\d[\d\s\-]{7,}\d""").find(marker.description)?.value?.let { phone ->
+                addView(ui.textButton("Call").apply { setOnClickListener { dialContact(phone) } })
+                addView(View(context), LinearLayout.LayoutParams(dp(16), 1))
+            }
+            addView(ui.textButton("Directions").apply {
+                setOnClickListener {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${marker.latitude},${marker.longitude}?q=${marker.latitude},${marker.longitude}(${Uri.encode(marker.title)})")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "No maps app is available.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        })
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // SAVED TRIP (from AI Trip Planner)
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    /** Called when the tab is shown: pick up a region or trip saved by the Trip Planner. */
+    fun onTabShown() {
+        val stored = repository.getStoredRegion()
+        if (stored != null && (stored.id != activeRegion.id || stored.versionHash != activeRegion.versionHash)) {
+            activeRegion = stored
+            selectedMarker = null
+            stored.supportedLanguages.find { it.isPrimary }?.let { translationTargetLang = it.code }
+        }
+        // Language packs may have been downloaded by the Trip Planner; re-read them, then re-render.
+        loadDownloadedModels()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // SAVED PRODUCT CHECKS (from Product Authenticity Checker)
+    // ─────────────────────────────────────────────────────────────────────────────
 
     // ─────────────────────────────────────────────────────────────────────────────
     // HEADER & STATUS
     // ─────────────────────────────────────────────────────────────────────────────
 
-    private fun buildHeader(): View {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val badge = ImageView(context).apply {
-            setImageResource(R.drawable.ic_shield)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = getDrawable(R.drawable.bg_shield_badge)
-            contentDescription = "Scamurai Shield"
-        }
-        row.addView(badge, LinearLayout.LayoutParams(dp(44), dp(44)))
-
-        val titleCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-        }
-        titleCol.addView(textView("Offline Shield", 22f, R.color.text_white, Typeface.BOLD))
-        titleCol.addView(textView("On-device protection & full offline translation", 12f, R.color.muted_gray))
-        row.addView(titleCol)
-
-        return row
-    }
-
-    private fun buildStatusBadgeCard(): View = card().apply {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val col = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-        }
-        col.addView(textView("OFFLINE SHIELD ACTIVE", 11f, R.color.electric_green, Typeface.BOLD).apply {
-            letterSpacing = 0.1f
-        })
-        col.addView(textView("Local safety & translation ready on-device", 14f, R.color.text_white, Typeface.BOLD).apply {
-            layoutParams = marginParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, top = 2)
-        })
-        row.addView(col)
-
-        val modePill = TextView(context).apply {
-            text = "⚡ Zero Data"
-            textSize = 11.5f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(color(R.color.electric_green))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#152E28"))
-                cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), color(R.color.electric_green))
-            }
-            setPadding(dp(10), dp(5), dp(10), dp(5))
-        }
-        row.addView(modePill)
-
-        addView(row)
-    }
-
     // ─────────────────────────────────────────────────────────────────────────────
     // STEP 2: FETCH USER CURRENT LOCATION
     // ─────────────────────────────────────────────────────────────────────────────
-
-    private fun buildLocationCard(): View = card().apply {
-        addView(textView("CURRENT DESTINATION PACK", 11f, R.color.accent_blue, Typeface.BOLD).apply {
-            letterSpacing = 0.1f
-        })
-
-        addView(textView(activeRegion.regionTitle, 18f, R.color.text_white, Typeface.BOLD).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-        })
-
-        addView(textView(activeRegion.description, 13f, R.color.muted_gray).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 4)
-        })
-
-        val coordsText = "Coordinates: ${String.format(Locale.US, "%.4f", activeRegion.centerLatitude)}° N, ${String.format(Locale.US, "%.4f", activeRegion.centerLongitude)}° E"
-        addView(textView(coordsText, 11.5f, R.color.muted_gray).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-        })
-
-        addView(textView("Select Tourist Destination Pack:", 12f, R.color.text_white, Typeface.BOLD).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-        })
-
-        val selectPackRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = getDrawable(R.drawable.bg_secondary_action)?.mutate()
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { showTouristDestinationPicker() }
-        }
-        val packIcon = textView("🏛️", 18f, R.color.electric_green)
-        val packTextCol = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(10)
-            }
-        }
-        packTextCol.addView(textView(activeRegion.regionTitle, 14f, R.color.text_white, Typeface.BOLD))
-        packTextCol.addView(textView("Tap to choose a destination or any custom location", 11.5f, R.color.muted_gray))
-
-        val changePill = TextView(context).apply {
-            text = "Change ▼"
-            textSize = 12f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(color(R.color.electric_green))
-        }
-        selectPackRow.addView(packIcon)
-        selectPackRow.addView(packTextCol)
-        selectPackRow.addView(changePill)
-        addView(selectPackRow)
-
-        if (isLocating) {
-            val progressRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 12)
-            }
-            progressRow.addView(ProgressBar(context).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
-            })
-            progressRow.addView(textView("Fetching your GPS/network location…", 13f, R.color.electric_green).apply {
-                layoutParams = marginParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, start = 10)
-            })
-            addView(progressRow)
-        } else {
-            val buttonRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 12)
-            }
-
-            val locateBtn = actionButton("Update from Location", R.drawable.ic_product_check).apply {
-                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
-                setOnClickListener { requestLocationAndDetectRegion() }
-            }
-            buttonRow.addView(locateBtn)
-
-            addView(buttonRow)
-        }
-    }
 
     private fun requestLocationAndDetectRegion() {
         val fineLocationPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -467,28 +913,15 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     private fun showTouristDestinationPicker() {
         val destinations = repository.allRegions
         val items = destinations.map { region ->
-            val icon = when (region.id) {
-                "delhi_ncr" -> "🏛️"
-                "uttar_pradesh_agra" -> "🕌"
-                "rajasthan_jaipur" -> "🏰"
-                "maharashtra_mumbai" -> "⛵"
-                "goa_coastal" -> "🌊"
-                "jammu_kashmir" -> "🏔️"
-                "uttar_pradesh_varanasi" -> "🕉️"
-                "kerala_kochi" -> "🌴"
-                "punjab_amritsar" -> "🛕"
-                "karnataka_bengaluru" -> "💻"
-                else -> "📍"
-            }
-            "$icon ${region.regionTitle} (${region.stateName})"
+            "${region.regionTitle}  ·  ${region.stateName}"
         }.toMutableList()
 
         // The built-in packs are useful shortcuts, but users can also choose any
         // place by searching for an address or entering exact coordinates.
-        items.add(0, "📍 Choose any location…")
+        items.add(0, "Choose any location…")
 
         android.app.AlertDialog.Builder(context)
-            .setTitle("Select Tourist Destination Pack")
+            .setTitle("Choose a destination")
             .setItems(items.toTypedArray()) { dialog, which ->
                 if (which == 0) {
                     dialog.dismiss()
@@ -524,7 +957,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         form.addView(textView(
             "Search for a place, or enter coordinates below for an exact point. Address search may need internet access.",
             11.5f,
-            R.color.muted_gray
+            R.color.ink_muted
         ).apply {
             setLineSpacing(dp(2).toFloat(), 1f)
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, bottom = 8)
@@ -628,11 +1061,29 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     }
 
     fun handleRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (requestCode == REQUEST_CODE_LOCATION) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                requestLocationAndDetectRegion()
-            } else {
-                Toast.makeText(context, "Location permission denied. You can still use the stored destination pack.", Toast.LENGTH_LONG).show()
+        when (requestCode) {
+            REQUEST_CODE_LOCATION -> {
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    requestLocationAndDetectRegion()
+                } else {
+                    Toast.makeText(context, "Location permission denied. You can still use the stored destination pack.", Toast.LENGTH_LONG).show()
+                }
+            }
+
+            REQUEST_CODE_RECORD_AUDIO -> {
+                val voiceInput = pendingVoiceInput
+                val translateVoiceInput = pendingVoiceTranslation
+                pendingVoiceInput = null
+                pendingVoiceTranslation = null
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED && voiceInput != null) {
+                    startSpeechRecognition(
+                        voiceInput,
+                        pendingVoiceSourceLanguage,
+                        translateVoiceInput ?: {}
+                    )
+                } else {
+                    Toast.makeText(context, "Microphone permission denied. You can still type your message.", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -640,395 +1091,6 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     // ─────────────────────────────────────────────────────────────────────────────
     // STEP 3: OFFLINE MAPS & LOCAL DESTINATION INFORMATION
     // ─────────────────────────────────────────────────────────────────────────────
-
-    private fun buildMapAndSafetyCard(): View = card().apply {
-        addView(textView("OFFLINE MAP & SAFETY DIRECTORY", 11f, R.color.electric_green, Typeface.BOLD).apply {
-            letterSpacing = 0.1f
-        })
-
-        addView(textView("Interactive Offline Map", 17f, R.color.text_white, Typeface.BOLD).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-        })
-
-        val isMapReady = repository.isMapDownloaded(activeRegion.id)
-        val statusText = if (isMapReady) "✓ Map resources stored locally on device" else "Download local OpenStreetMap tiles & safety markers for ${activeRegion.stateName}"
-        val statusColor = if (isMapReady) R.color.electric_green else R.color.muted_gray
-        addView(textView(statusText, 12.5f, statusColor).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 2)
-        })
-
-        if (!isMapReady) {
-            if (isMapDownloading) {
-                // Show real download progress container
-                val progressCard = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#1E293B"))
-                        cornerRadius = dp(10).toFloat()
-                        setStroke(dp(1), Color.parseColor("#334155"))
-                    }
-                    setPadding(dp(16), dp(16), dp(16), dp(16))
-                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 12)
-                }
-
-                val titleRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                titleRow.addView(textView("📥 Downloading Offline Map Pack", 14f, R.color.text_white, Typeface.BOLD).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-                })
-                titleRow.addView(textView("$mapDownloadPercent%", 14f, R.color.electric_green, Typeface.BOLD))
-                progressCard.addView(titleRow)
-
-                val progressBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-                    isIndeterminate = false
-                    max = 100
-                    progress = mapDownloadPercent
-                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(8), top = 10, bottom = 8)
-                    progressDrawable?.setTint(color(R.color.electric_green))
-                }
-                progressCard.addView(progressBar)
-
-                progressCard.addView(textView(
-                    if (mapDownloadStatusText.isNotBlank()) mapDownloadStatusText else "Caching OpenStreetMap street tiles for ${activeRegion.regionTitle}…",
-                    12f,
-                    R.color.muted_gray
-                ))
-
-                addView(progressCard)
-            } else {
-                val downloadMapBtn = actionButton(
-                    "Download Offline Map Pack",
-                    R.drawable.ic_product_check,
-                    isPrimary = true
-                ).apply {
-                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(46), top = 12)
-                    isEnabled = !isMapDownloading
-                    setOnClickListener {
-                        startMapDownload(activeRegion, "Caching")
-                    }
-                }
-                addView(downloadMapBtn)
-            }
-        } else {
-            // Header actions row: Status, Update, Clear cache
-            val headerRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-            }
-            headerRow.addView(textView("🗺️ Live Map Active", 13f, R.color.electric_green, Typeface.BOLD).apply {
-                layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-            })
-
-            val reDownloadBtn = TextView(context).apply {
-                text = "🔄 Update"
-                textSize = 11.5f
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#334155"))
-                    cornerRadius = dp(6).toFloat()
-                }
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    repository.setMapDownloaded(activeRegion.id, false)
-                    startMapDownload(activeRegion, "Re-caching")
-                }
-            }
-            headerRow.addView(reDownloadBtn)
-
-            val clearBtn = TextView(context).apply {
-                text = "🗑️ Clear"
-                textSize = 11.5f
-                setTextColor(Color.parseColor("#F87171"))
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#334155"))
-                    cornerRadius = dp(6).toFloat()
-                }
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                layoutParams = marginParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, start = 8)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    mapManager.clearCache()
-                    repository.setMapDownloaded(activeRegion.id, false)
-                    selectedMarker = null
-                    Toast.makeText(context, "Map cache cleared", Toast.LENGTH_SHORT).show()
-                    render()
-                }
-            }
-            headerRow.addView(clearBtn)
-            addView(headerRow)
-
-            // Horizontal chips for quick POI selection & camera navigation
-            val chipsScroll = HorizontalScrollView(context).apply {
-                isHorizontalScrollBarEnabled = false
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10, bottom = 10)
-            }
-            val chipsLayout = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-            }
-
-            // Center city chip
-            val centerChip = createFilterChip("🎯 Center City", isSelected = (selectedMarker == null)) {
-                selectedMarker = null
-                embeddedMapView?.controller?.animateTo(GeoPoint(activeRegion.centerLatitude, activeRegion.centerLongitude))
-                embeddedMapView?.controller?.setZoom(13.5)
-                render()
-            }
-            chipsLayout.addView(centerChip)
-
-            // Marker chips
-            for (marker in activeRegion.markers) {
-                val icon = when (marker.type) {
-                    "current_location" -> "📍"
-                    "selected_location" -> "⌖"
-                    "police" -> "👮"
-                    "verified_desk" -> "🛡️"
-                    "hospital" -> "✚"
-                    else -> "★"
-                }
-                val chipText = "$icon ${marker.title.take(16)}"
-                val isSelected = (selectedMarker?.title == marker.title)
-                val chip = createFilterChip(chipText, isSelected) {
-                    selectedMarker = marker
-                    embeddedMapView?.controller?.animateTo(GeoPoint(marker.latitude, marker.longitude))
-                    embeddedMapView?.controller?.setZoom(15.5)
-                    render()
-                }
-                chipsLayout.addView(chip)
-            }
-            chipsScroll.addView(chipsLayout)
-            addView(chipsScroll)
-
-            // Render interactive OSMDroid Map Frame
-            val mapHeight = dp(300)
-            val mapContainer = FrameLayout(context).apply {
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, mapHeight, top = 4)
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#1E293B"))
-                    cornerRadius = dp(10).toFloat()
-                    setStroke(dp(1), color(R.color.border_gray))
-                }
-            }
-
-            try {
-                val mapView = mapManager.createMapView(activeRegion, onMarkerClicked = { clickedMarker ->
-                    selectedMarker = clickedMarker
-                    render()
-                })
-                embeddedMapView = mapView
-
-                // Prevent parent ScrollView from hijacking pan/zoom gestures
-                mapView.setOnTouchListener { v, event ->
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            v.parent?.requestDisallowInterceptTouchEvent(false)
-                        }
-                    }
-                    false
-                }
-                mapContainer.addView(mapView)
-
-                // Overlay pill showing map status
-                val offlinePill = TextView(context).apply {
-                    text = "🗺️ ${activeRegion.regionTitle} (Offline Ready)"
-                    textSize = 11f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#D90F172A"))
-                        cornerRadius = dp(6).toFloat()
-                    }
-                    setPadding(dp(8), dp(4), dp(8), dp(4))
-                    layoutParams = FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                        gravity = Gravity.TOP or Gravity.START
-                        topMargin = dp(10)
-                        marginStart = dp(10)
-                    }
-                }
-                mapContainer.addView(offlinePill)
-
-                // Open the map in a dedicated full-screen viewer so the map gets
-                // the entire display instead of sharing space with the directory.
-                val expandBtn = TextView(context).apply {
-                    text = "⤢ Full screen"
-                    textSize = 11f
-                    setTextColor(Color.WHITE)
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#D90F172A"))
-                        cornerRadius = dp(6).toFloat()
-                    }
-                    setPadding(dp(8), dp(4), dp(8), dp(4))
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener { showFullscreenMap() }
-                    layoutParams = FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                        gravity = Gravity.TOP or Gravity.END
-                        topMargin = dp(10)
-                        marginEnd = dp(10)
-                    }
-                }
-                mapContainer.addView(expandBtn)
-
-            } catch (e: Exception) {
-                mapContainer.addView(textView("Map renderer error: ${e.message}", 12f, R.color.muted_gray))
-            }
-
-            addView(mapContainer)
-
-            // If a POI marker is selected, show an info card right below map
-            val currMarker = selectedMarker
-            if (currMarker != null) {
-                val poiCard = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#1E293B"))
-                        cornerRadius = dp(10).toFloat()
-                        setStroke(dp(1), Color.parseColor("#38BDF8"))
-                    }
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-                }
-
-                val poiHeader = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val icon = when (currMarker.type) {
-                    "current_location" -> "📍 YOUR LOCATION"
-                    "selected_location" -> "⌖ SELECTED LOCATION"
-                    "police" -> "👮 POLICE STATION"
-                    "verified_desk" -> "🛡️ VERIFIED DESK"
-                    "hospital" -> "✚ EMERGENCY HOSPITAL"
-                    else -> "★ SAFETY DESK"
-                }
-                poiHeader.addView(textView(icon, 11f, R.color.electric_green, Typeface.BOLD).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
-                })
-
-                val dismissBtn = TextView(context).apply {
-                    text = "✕"
-                    textSize = 14f
-                    setTextColor(color(R.color.muted_gray))
-                    setPadding(dp(8), 0, dp(4), 0)
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        selectedMarker = null
-                        render()
-                    }
-                }
-                poiHeader.addView(dismissBtn)
-                poiCard.addView(poiHeader)
-
-                poiCard.addView(textView(currMarker.title, 14.5f, R.color.text_white, Typeface.BOLD).apply {
-                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 4)
-                })
-
-                poiCard.addView(textView(currMarker.description, 12.5f, R.color.muted_gray).apply {
-                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 2)
-                })
-
-                val poiActionRow = LinearLayout(context).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
-                }
-
-                val phoneInDesc = Regex("""\+?\d[\d\s\-]{7,}\d""").find(currMarker.description)?.value
-                if (phoneInDesc != null) {
-                    val callBtn = TextView(context).apply {
-                        text = "📞 Call $phoneInDesc"
-                        textSize = 12f
-                        setTextColor(Color.WHITE)
-                        setTypeface(typeface, Typeface.BOLD)
-                        background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#2563EB"))
-                            cornerRadius = dp(6).toFloat()
-                        }
-                        setPadding(dp(12), dp(6), dp(12), dp(6))
-                        isClickable = true
-                        isFocusable = true
-                        setOnClickListener { dialContact(phoneInDesc) }
-                    }
-                    poiActionRow.addView(callBtn)
-                }
-
-                val centerBtn = TextView(context).apply {
-                    text = "🎯 Center on Marker"
-                    textSize = 12f
-                    setTextColor(Color.WHITE)
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#334155"))
-                        cornerRadius = dp(6).toFloat()
-                    }
-                    setPadding(dp(12), dp(6), dp(12), dp(6))
-                    layoutParams = marginParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, start = 8)
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        embeddedMapView?.controller?.animateTo(GeoPoint(currMarker.latitude, currMarker.longitude))
-                        embeddedMapView?.controller?.setZoom(16.0)
-                    }
-                }
-                poiActionRow.addView(centerBtn)
-
-                poiCard.addView(poiActionRow)
-                addView(poiCard)
-            }
-        }
-
-        // Local Safety Advisories Section
-        addView(textView("Local Safety Advisories & Scam Bulletins", 15f, R.color.text_white, Typeface.BOLD).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 16)
-        })
-        activeRegion.scamAdvisories.forEach { advisory ->
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-            }
-            row.addView(textView("⚠️", 12f, R.color.warning_amber))
-            row.addView(textView(advisory, 12.5f, R.color.text_white).apply {
-                setLineSpacing(dp(2).toFloat(), 1f)
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, start = 8)
-            })
-            addView(row)
-        }
-
-        // Emergency Contacts Section
-        addView(textView("Local Police & Tourist Desks (Tap to Call)", 15f, R.color.text_white, Typeface.BOLD).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 14)
-        })
-        activeRegion.emergencyContacts.forEach { contact ->
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                isFocusable = true
-                background = getDrawable(R.drawable.bg_secondary_action)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-                layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-                setOnClickListener { dialContact(contact) }
-            }
-            row.addView(textView("📞", 13f, R.color.accent_blue))
-            val textCol = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = dp(10)
-                }
-            }
-            textCol.addView(textView(contact, 12.5f, R.color.text_white, Typeface.BOLD))
-            textCol.addView(textView("Tap to call", 10.5f, R.color.electric_green))
-            row.addView(textCol)
-            addView(row)
-        }
-    }
 
     private fun showFullscreenMap() {
         fullscreenMapDialog?.let {
@@ -1071,8 +1133,8 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
-        titleColumn.addView(textView("📍 ${activeRegion.regionTitle}", 15f, R.color.text_white, Typeface.BOLD))
-        titleColumn.addView(textView("Pinch to zoom • Drag to explore • Tap a marker", 11f, R.color.muted_gray).apply {
+        titleColumn.addView(textView("${activeRegion.regionTitle}", 15f, R.color.ink, Typeface.BOLD))
+        titleColumn.addView(textView("Pinch to zoom • Drag to explore • Tap a marker", 11f, R.color.ink_muted).apply {
             layoutParams = marginParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, top = 2)
         })
         topBar.addView(titleColumn)
@@ -1092,7 +1154,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         mapRoot.addView(topBar)
 
         val locationBadge = TextView(context).apply {
-            text = if (activeRegion.id == "user_gps_current") "📍 You are here" else "🗺️ ${activeRegion.regionTitle}"
+            text = if (activeRegion.id == "user_gps_current") "You are here" else "${activeRegion.regionTitle}"
             textSize = 12f
             setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
@@ -1170,20 +1232,20 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     // ─────────────────────────────────────────────────────────────────────────────
 
     private fun buildLanguagePacksCard(): View = card().apply {
-        addView(textView("REGIONAL LANGUAGE RESOURCES", 11f, R.color.electric_green, Typeface.BOLD).apply {
+        addView(textView("REGIONAL LANGUAGE RESOURCES", 11f, R.color.brand, Typeface.BOLD).apply {
             letterSpacing = 0.1f
         })
         addView(textView(
             "Download On-Device Language Models",
             17f,
-            R.color.text_white,
+            R.color.ink,
             Typeface.BOLD
         ).apply { layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6) })
 
         addView(textView(
             "Languages relevant to ${activeRegion.regionTitle}. Once downloaded, models perform full neural translation completely on your device without internet.",
             13f,
-            R.color.muted_gray
+            R.color.ink_muted
         ).apply {
             setLineSpacing(dp(2).toFloat(), 1f)
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 4)
@@ -1207,9 +1269,9 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(color(R.color.surface_elevated))
+                setColor(color(R.color.surface_sunken))
                 cornerRadius = dp(8).toFloat()
-                setStroke(dp(1), color(R.color.border_gray))
+                setStroke(dp(1), color(R.color.hairline))
             }
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
         }
@@ -1219,20 +1281,20 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        col.addView(textView(lang.displayName, 14.5f, R.color.text_white, Typeface.BOLD))
+        col.addView(textView(lang.displayName, 14.5f, R.color.ink, Typeface.BOLD))
 
         val isDownloaded = downloadedModelCodes.contains(lang.code)
         val isDownloading = downloadingLanguageCodes.contains(lang.code)
 
         val status = when {
             isDownloading -> "Downloading model (${lang.estimatedSizeMb} MB)…"
-            isDownloaded -> "✓ Downloaded on device (Ready for offline use)"
+            isDownloaded -> "Downloaded · works offline"
             else -> "Available to download (${lang.estimatedSizeMb} MB)"
         }
         val statusColor = when {
-            isDownloading -> R.color.warning_amber
-            isDownloaded -> R.color.electric_green
-            else -> R.color.muted_gray
+            isDownloading -> R.color.caution
+            isDownloaded -> R.color.brand
+            else -> R.color.ink_muted
         }
         col.addView(textView(status, 12f, statusColor))
         row.addView(col)
@@ -1249,16 +1311,16 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
 
             if (isDownloaded) {
                 text = "Installed"
-                setTextColor(color(R.color.electric_green))
+                setTextColor(color(R.color.brand))
                 background = GradientDrawable().apply {
                     setColor(Color.TRANSPARENT)
                     cornerRadius = dp(6).toFloat()
-                    setStroke(dp(1), color(R.color.electric_green))
+                    setStroke(dp(1), color(R.color.brand))
                 }
                 isEnabled = false
             } else if (isDownloading) {
                 text = "Downloading…"
-                setTextColor(color(R.color.warning_amber))
+                setTextColor(color(R.color.caution))
                 background = GradientDrawable().apply {
                     setColor(Color.TRANSPARENT)
                     cornerRadius = dp(6).toFloat()
@@ -1268,7 +1330,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
                 text = "Download"
                 setTextColor(Color.WHITE)
                 background = GradientDrawable().apply {
-                    setColor(color(R.color.accent_blue))
+                    setColor(color(R.color.link))
                     cornerRadius = dp(6).toFloat()
                 }
                 setOnClickListener {
@@ -1297,20 +1359,20 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     }
 
     private fun buildOfflineTranslatorCard(): View = card().apply {
-        addView(textView("TWO-WAY CONVERSATION TRANSLATOR", 11f, R.color.electric_green, Typeface.BOLD).apply {
+        addView(textView("TWO-WAY CONVERSATION TRANSLATOR", 11f, R.color.brand, Typeface.BOLD).apply {
             letterSpacing = 0.1f
         })
         addView(textView(
             "Talk naturally in two languages",
             17f,
-            R.color.text_white,
+            R.color.ink,
             Typeface.BOLD
         ).apply { layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6) })
 
         addView(textView(
             "Type a message for either person and translate it on-device. Tap the swap button when the other person replies so both sides can keep talking with ease.",
             13f,
-            R.color.muted_gray
+            R.color.ink_muted
         ).apply {
             setLineSpacing(dp(2).toFloat(), 1f)
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 4)
@@ -1328,11 +1390,11 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             val targetReady = downloadedModelCodes.contains(translationTargetLang)
 
             if (sourceReady && targetReady) {
-                readinessText.text = "🟢 On-device models active. Zero-data translation ready."
-                readinessText.setTextColor(color(R.color.electric_green))
+                readinessText.text = "Language packs on this device. Translation works offline."
+                readinessText.setTextColor(color(R.color.brand))
             } else {
-                readinessText.text = "🟢 Built-in offline travel dictionary ready. Tap Translate Offline."
-                readinessText.setTextColor(color(R.color.electric_green))
+                readinessText.text = "Built-in travel phrasebook ready. Tap Translate."
+                readinessText.setTextColor(color(R.color.brand))
             }
         }
 
@@ -1350,15 +1412,15 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             object : ArrayAdapter<String>(context, android.R.layout.simple_spinner_dropdown_item, langNames) {
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val tv = super.getView(position, convertView, parent) as TextView
-                    tv.setTextColor(Color.WHITE)
+                    tv.setTextColor(color(R.color.ink))
                     tv.textSize = 12.5f
                     tv.text = "${langNames[position]}  ▼"
                     return tv
                 }
                 override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val tv = super.getDropDownView(position, convertView, parent) as TextView
-                    tv.setBackgroundColor(Color.parseColor("#1E293B"))
-                    tv.setTextColor(Color.WHITE)
+                    tv.setBackgroundColor(color(R.color.surface))
+                    tv.setTextColor(color(R.color.ink))
                     tv.textSize = 13f
                     tv.setPadding(dp(12), dp(10), dp(12), dp(10))
                     return tv
@@ -1390,12 +1452,12 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             text = "⇄"
             textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(color(R.color.electric_green))
+            setTextColor(color(R.color.brand))
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                setColor(color(R.color.surface_elevated))
+                setColor(color(R.color.surface_sunken))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), color(R.color.electric_green))
+                setStroke(dp(1), color(R.color.brand))
             }
             contentDescription = "Swap conversation languages"
             isClickable = true
@@ -1434,8 +1496,8 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         // Text input area
         val input = EditText(context).apply {
             hint = "Type a message in the selected language, e.g. What is the meter fare to Gateway of India?"
-            setHintTextColor(color(R.color.muted_gray))
-            setTextColor(color(R.color.text_white))
+            setHintTextColor(color(R.color.ink_muted))
+            setTextColor(color(R.color.ink))
             textSize = 13.5f
             minHeight = dp(90)
             gravity = Gravity.TOP or Gravity.START
@@ -1446,6 +1508,8 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
                 android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
         }
+
+        var submitTranslation: (() -> Unit)? = null
 
         swapArrow.setOnClickListener {
             val previousSource = translationSourceLang
@@ -1466,7 +1530,43 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
                 Toast.LENGTH_SHORT
             ).show()
         }
-        addView(input)
+
+        val inputRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
+        }
+        input.layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        inputRow.addView(input)
+
+        val micButton = TextView(context).apply {
+            text = "Tap to speak"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            setTextColor(color(R.color.ink))
+            background = GradientDrawable().apply {
+                setColor(color(R.color.surface_sunken))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), color(R.color.brand))
+            }
+            contentDescription = "Speak message"
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(dp(70), dp(90)).apply {
+                marginStart = dp(8)
+            }
+            setOnClickListener {
+                requestSpeechInput(input, translationSourceLang) {
+                    submitTranslation?.invoke()
+                }
+            }
+        }
+        voiceInputButton = micButton
+        updateVoiceInputButtonState()
+        inputRow.addView(micButton)
+        addView(inputRow)
 
         // Quick sample phrases
         val sampleScroll = android.widget.HorizontalScrollView(context).apply {
@@ -1478,11 +1578,11 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             val chip = TextView(context).apply {
                 text = phrase
                 textSize = 11.5f
-                setTextColor(color(R.color.accent_blue))
+                setTextColor(color(R.color.link))
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#0F172A"))
+                    setColor(color(R.color.surface_sunken))
                     cornerRadius = dp(14).toFloat()
-                    setStroke(dp(1), color(R.color.accent_blue))
+                    setStroke(dp(1), color(R.color.link))
                 }
                 setPadding(dp(10), dp(5), dp(10), dp(5))
                 isClickable = true
@@ -1501,7 +1601,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
             visibility = if (conversationTurns.isEmpty()) View.GONE else View.VISIBLE
         }
-        conversationHistory.addView(textView("CONVERSATION", 11f, R.color.electric_green, Typeface.BOLD))
+        conversationHistory.addView(textView("CONVERSATION", 11f, R.color.brand, Typeface.BOLD))
         conversationTurns.forEach { turn ->
             conversationHistory.addView(buildConversationTurnView(turn))
         }
@@ -1572,6 +1672,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
                 }
             )
         }
+        submitTranslation = { translateBtn.performClick() }
         addView(translateBtn)
     }
 
@@ -1579,143 +1680,9 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     // STEP 6: AUTOMATIC SYNCHRONIZATION STATUS
     // ─────────────────────────────────────────────────────────────────────────────
 
-    private fun buildSyncCard(): View = card().apply {
-        addView(textView("AUTOMATIC SYNCHRONIZATION", 11f, R.color.accent_blue, Typeface.BOLD).apply {
-            letterSpacing = 0.1f
-        })
-        addView(textView("Background Sync Status", 17f, R.color.text_white, Typeface.BOLD).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
-        })
-
-        addView(textView(
-            "When internet is available, Scamurai checks periodically (approximately once per hour) whether newer destination data or scam alerts exist. Only changed data is updated; unchanged map tiles and language models are preserved without redownloading.",
-            13f,
-            R.color.muted_gray
-        ).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 4)
-        })
-
-        val lastSyncTs = repository.getLastSyncTimestamp()
-        val timeStr = if (lastSyncTs > 0) {
-            SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault()).format(Date(lastSyncTs))
-        } else {
-            "Never synchronized"
-        }
-
-        val statusRow = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(color(R.color.surface_elevated))
-                cornerRadius = dp(8).toFloat()
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-        }
-        statusRow.addView(textView("Last sync: $timeStr", 13f, R.color.text_white, Typeface.BOLD))
-        statusRow.addView(textView("Status: ${repository.getLastSyncStatus()}", 12f, R.color.electric_green).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 2)
-        })
-        addView(statusRow)
-
-        val syncBtn = actionButton(
-            if (isSyncing) "Checking for updates…" else "Check for Updates Now",
-            R.drawable.ic_offline
-        ).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(44), top = 10)
-            isEnabled = !isSyncing
-            setOnClickListener {
-                isSyncing = true
-                render()
-                mainHandler.postDelayed({
-                    val result = repository.performIncrementalSync(activeRegion)
-                    isSyncing = false
-                    Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
-                    render()
-                }, 1200)
-            }
-        }
-        addView(syncBtn)
-    }
-
     // ─────────────────────────────────────────────────────────────────────────────
     // EMERGENCY & INCIDENT REPORTING
     // ─────────────────────────────────────────────────────────────────────────────
-
-    private fun buildEmergencyCard(): View = card().apply {
-        addView(textView("Need immediate help?", 18f, R.color.text_white, Typeface.BOLD))
-        addView(textView(
-            "India's emergency number is 112. The dialer will open so you can review and place the call.",
-            13f,
-            R.color.muted_gray,
-        ).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 7)
-        })
-        addView(actionButton("Call 112", R.drawable.ic_offline).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(48), top = 14)
-            setOnClickListener { openEmergencyDialer() }
-        })
-    }
-
-    private fun buildIncidentReportCard(): View {
-        val card = card()
-        card.addView(textView("Prepare an incident report", 18f, R.color.text_white, Typeface.BOLD))
-        card.addView(textView(
-            "Demo workflow only. This prepares a local review copy and never submits a real police complaint or FIR.",
-            13f,
-            R.color.muted_gray,
-        ).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 7)
-        })
-        val title = editText("Short title, e.g. taxi overcharging", false).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(50), top = 13)
-        }
-        card.addView(title)
-        val type = editText("Incident type: theft, harassment, fraud, or other", false).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(50), top = 8)
-        }
-        card.addView(type)
-        val details = editText("Describe what happened and what help you need", true).apply {
-            minHeight = dp(110)
-            gravity = Gravity.TOP or Gravity.START
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(116), top = 8)
-        }
-        card.addView(details)
-        val status = textView("", 12f, R.color.muted_gray).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-            visibility = View.GONE
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 10)
-        }
-        card.addView(actionButton("Create demo report", R.drawable.ic_product_check).apply {
-            layoutParams = marginParams(LayoutParams.MATCH_PARENT, dp(48), top = 12)
-            setOnClickListener {
-                if (title.text.toString().trim().isBlank() || details.text.toString().trim().isBlank()) {
-                    status.visibility = View.VISIBLE
-                    status.setTextColor(color(R.color.warning_amber))
-                    status.text = "Add a short title and description before creating the demo report."
-                    return@setOnClickListener
-                }
-                val reference = "DEMO-${(System.currentTimeMillis() % 100000).toString().padStart(5, '0')}"
-                status.visibility = View.VISIBLE
-                status.setTextColor(color(R.color.electric_green))
-                status.text = "Reference $reference created locally. No police system was contacted and no real FIR was filed."
-            }
-        })
-        return card
-    }
-
-    private fun openEmergencyDialer() {
-        try {
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(context, "No phone dialer is available on this device.", Toast.LENGTH_LONG).show()
-        }
-    }
 
     private fun dialContact(contactString: String) {
         val phoneRegex = Regex("""(\+?\d[\d\s-]{2,}\d|\b\d{3,4}\b)""")
@@ -1750,9 +1717,9 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
     private fun buildConversationTurnView(turn: ConversationTurn): View = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         background = GradientDrawable().apply {
-            setColor(Color.parseColor("#1E293B"))
+            setColor(color(R.color.surface_sunken))
             cornerRadius = dp(8).toFloat()
-            setStroke(dp(1), color(R.color.border_gray))
+            setStroke(dp(1), color(R.color.hairline))
         }
         setPadding(dp(14), dp(10), dp(14), dp(10))
         layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 6)
@@ -1764,7 +1731,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         header.addView(textView(
             "${languageName(turn.sourceLanguage)} → ${languageName(turn.targetLanguage)}",
             11f,
-            R.color.electric_green,
+            R.color.brand,
             Typeface.BOLD
         ).apply {
             layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
@@ -1772,7 +1739,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         header.addView(TextView(context).apply {
             text = "Copy reply"
             textSize = 11.5f
-            setTextColor(color(R.color.accent_blue))
+            setTextColor(color(R.color.link))
             setPadding(dp(8), dp(4), dp(0), dp(4))
             isClickable = true
             isFocusable = true
@@ -1785,17 +1752,44 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         })
         addView(header)
 
-        addView(textView("${languageName(turn.sourceLanguage)} message", 11f, R.color.muted_gray).apply {
+        addView(textView("${languageName(turn.sourceLanguage)} message", 11f, R.color.ink_muted).apply {
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 7)
         })
-        addView(textView(turn.sourceText, 14f, R.color.text_white).apply {
+        addView(textView(turn.sourceText, 14f, R.color.ink).apply {
             setLineSpacing(dp(2).toFloat(), 1f)
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 2)
         })
-        addView(textView("${languageName(turn.targetLanguage)} reply", 11f, R.color.muted_gray).apply {
+        val replyHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 8)
+        }
+        replyHeader.addView(textView("${languageName(turn.targetLanguage)} reply", 11f, R.color.ink_muted).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
         })
-        addView(textView(turn.translatedText, 14f, R.color.text_white).apply {
+        replyHeader.addView(TextView(context).apply {
+            text = "Speak"
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTextColor(color(R.color.brand))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = GradientDrawable().apply {
+                setColor(color(R.color.surface_sunken))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), color(R.color.brand))
+            }
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Speak translated reply aloud"
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)).apply {
+                marginStart = dp(8)
+            }
+            setOnClickListener { speakText(turn.translatedText, turn.targetLanguage) }
+        })
+        addView(replyHeader)
+        addView(textView(turn.translatedText, 14f, R.color.ink).apply {
             setLineSpacing(dp(2).toFloat(), 1f)
             layoutParams = marginParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, top = 2)
         })
@@ -1814,8 +1808,8 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
 
     private fun editText(hint: String, multiLine: Boolean): EditText = EditText(context).apply {
         this.hint = hint
-        setHintTextColor(color(R.color.muted_gray))
-        setTextColor(color(R.color.text_white))
+        setHintTextColor(color(R.color.ink_muted))
+        setTextColor(color(R.color.ink))
         textSize = 13f
         background = getDrawable(R.drawable.bg_input)
         setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -1833,7 +1827,7 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         isAllCaps = false
         textSize = 13f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(color(R.color.text_white))
+        setTextColor(color(R.color.ink))
         // mutate() ensures each button gets its own independent drawable state,
         // preventing shared-instance state bleeding across multiple buttons
         background = getDrawable(if (isPrimary) R.drawable.bg_primary_action else R.drawable.bg_secondary_action)?.mutate()
@@ -1846,13 +1840,13 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         isEnabled = true
         if (iconRes != 0) {
             getDrawable(iconRes)?.mutate()?.let { icon ->
-                icon.setTint(color(if (isPrimary) R.color.dark_icon else R.color.accent_blue))
+                icon.setTint(color(if (isPrimary) R.color.on_brand else R.color.link))
                 setCompoundDrawablesWithIntrinsicBounds(icon, null, null, null)
                 compoundDrawablePadding = dp(7)
             }
         }
         if (isPrimary) {
-            setTextColor(color(R.color.dark_icon))
+            setTextColor(color(R.color.on_brand))
         }
     }
 
@@ -1891,12 +1885,12 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
             this.text = text
             textSize = 12f
             setTypeface(typeface, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
-            setTextColor(if (isSelected) color(R.color.dark_icon) else color(R.color.text_white))
+            setTextColor(if (isSelected) color(R.color.on_brand) else color(R.color.ink))
             background = GradientDrawable().apply {
-                setColor(if (isSelected) color(R.color.electric_green) else Color.parseColor("#1E293B"))
+                setColor(if (isSelected) color(R.color.ink) else color(R.color.surface))
                 cornerRadius = dp(16).toFloat()
                 if (!isSelected) {
-                    setStroke(dp(1), Color.parseColor("#334155"))
+                    setStroke(dp(1), color(R.color.hairline))
                 }
             }
             setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -1907,14 +1901,19 @@ class OfflineShieldView(context: Context) : ScrollView(context) {
         }
 
     fun onParentResume() {
+        initTTS()
+        initSTT()
         embeddedMapView?.onResume()
     }
 
     fun onParentPause() {
         embeddedMapView?.onPause()
+        stopVoiceInput()
+        tts?.stop()
     }
 
     companion object {
         const val REQUEST_CODE_LOCATION = 3001
+        const val REQUEST_CODE_RECORD_AUDIO = 3002
     }
 }

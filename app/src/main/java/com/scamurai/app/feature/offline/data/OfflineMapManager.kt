@@ -309,7 +309,7 @@ class OfflineMapManager(private val context: Context) {
             val centerY = h / 2f
             val outerRadius = 13f * density
             val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#2563EB")
+                color = Color.parseColor("#0E5D59")
                 style = Paint.Style.FILL
             }
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -322,7 +322,7 @@ class OfflineMapManager(private val context: Context) {
                 style = Paint.Style.FILL
             }
             val centerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#2563EB")
+                color = Color.parseColor("#0E5D59")
                 style = Paint.Style.FILL
             }
             canvas.drawCircle(centerX, centerY, outerRadius, outerPaint)
@@ -333,10 +333,10 @@ class OfflineMapManager(private val context: Context) {
         }
 
         val pinColor = when (type) {
-            "police" -> Color.parseColor("#2563EB")       // Royal Blue
-            "verified_desk" -> Color.parseColor("#059669") // Emerald
-            "hospital" -> Color.parseColor("#DC2626")     // Red
-            else -> Color.parseColor("#D97706")           // Amber
+            "police" -> Color.parseColor("#2F5B86")       // ink blue
+            "verified_desk" -> Color.parseColor("#0E5D59") // brand teal
+            "hospital" -> Color.parseColor("#C23B26")     // vermilion
+            else -> Color.parseColor("#A8650A")           // amber
         }
 
         // Draw teardrop pin shape
@@ -365,8 +365,8 @@ class OfflineMapManager(private val context: Context) {
 
         // Draw center icon symbol
         val symbol = when (type) {
-            "police" -> "👮"
-            "verified_desk" -> "🛡️"
+            "police" -> "P"
+            "verified_desk" -> "i"
             "hospital" -> "✚"
             else -> "★"
         }
