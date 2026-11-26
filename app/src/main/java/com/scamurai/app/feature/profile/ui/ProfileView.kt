@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -231,6 +232,19 @@ class ProfileView(
                     }
                     .setNegativeButton("Cancel", null)
                     .show()
+            }
+        })
+        sheet.addView(ImageView(activity).apply {
+            setImageResource(R.drawable.scamurai_logo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = ui.rounded(R.color.ic_launcher_background, 20)
+            clipToOutline = true
+            setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
+            contentDescription = "Scamurai — Travel Safe"
+            layoutParams = LinearLayout.LayoutParams(ui.dp(120), ui.dp(128)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = ui.dp(24)
+                bottomMargin = ui.dp(8)
             }
         })
     }

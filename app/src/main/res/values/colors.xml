@@ -28,4 +28,5 @@
     <color name="danger_tint">#F8E6E1</color>
     <color name="link">#2F5B86</color>
     <color name="plum">#6B4F8A</color>
+    <color name="ic_launcher_background">#EFF1F4</color>
 </resources>
