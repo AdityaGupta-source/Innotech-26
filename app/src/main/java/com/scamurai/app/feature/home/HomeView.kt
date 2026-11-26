@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.scamurai.app.R
@@ -90,9 +91,13 @@ class HomeView(
     private fun topBar(name: String?): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        addView(ui.iconTile(R.drawable.ic2_shield_check, R.color.on_brand, size = 34, tileRes = R.color.brand).apply {
-            background = ui.rounded(R.color.brand, 11)
-            setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
+        addView(ImageView(activity).apply {
+            setImageResource(R.drawable.scamurai_emblem)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = ui.rounded(R.color.ic_launcher_background, 11)
+            clipToOutline = true
+            contentDescription = "Scamurai logo"
+            layoutParams = LinearLayout.LayoutParams(ui.dp(36), ui.dp(36))
         })
         addView(ui.text("Scamurai", 20f, R.color.ink).apply { typeface = ui.serif; layoutParams = ui.weighted(start = 10) })
         addView(LinearLayout(activity).apply {
